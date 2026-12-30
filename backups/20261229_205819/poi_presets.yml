@@ -1,0 +1,16 @@
+# Saved by SPWorldGen — POI / structure preset definitions for MedievalWorldGen.
+# (Список пуст. Добавьте пресеты через вкладку 'Тест / POI' в SPWorldGen.)
+#
+# - type: medievalPoiPreset
+#   id: MedievalCityExample
+#   mapPath: /Maps/Imperial/Medieval/Cities/city_example.yml
+#   markAsStatic: true
+#   registerAsRoadHub: true
+#   roadGateOffsets:
+#   - 0, 150
+#   riverExclusionPadding: 16
+#   allowedBiomes: []
+#   allowWater: false
+#   allowRandomRotation: false
+#   minSpacing: 320
+#   footprintRadius: 150

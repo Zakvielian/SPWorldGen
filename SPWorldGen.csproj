@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>SPWorldGen</RootNamespace>
+    <AssemblyName>SPWorldGen</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Offline cached YamlDotNet from local NuGet cache (zero network access needed). -->
+    <Reference Include="YamlDotNet">
+      <HintPath>C:\Users\Daniil\.nuget\packages\yamldotnet\16.3.0\lib\net8.0\YamlDotNet.dll</HintPath>
+    </Reference>
+    <Reference Include="SixLabors.ImageSharp">
+      <HintPath>C:\Users\Daniil\.nuget\packages\sixlabors.imagesharp\3.1.12\lib\net6.0\SixLabors.ImageSharp.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Direct read-only links to the real SS14 MedievalWorldGen C# sources (100% identical to server). -->
+    <Compile Include="..\SW-public-zak\RobustToolbox\Robust.Shared\Noise\FastNoiseLite.cs"
+             Link="Linked\FastNoiseLite.cs" />
+    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenBiome.cs"
+             Link="Linked\MedievalWorldGenBiome.cs" />
+    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenBiomePrototype.cs"
+             Link="Linked\MedievalWorldGenBiomePrototype.cs" />
+    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenConfigPrototype.cs"
+             Link="Linked\MedievalWorldGenConfigPrototype.cs" />
+    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalPoiPresetPrototype.cs"
+             Link="Linked\MedievalPoiPresetPrototype.cs" />
+    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenImageMaps.cs"
+             Link="Linked\MedievalWorldGenImageMaps.cs" />
+    <Compile Include="..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenData.cs"
+             Link="Linked\MedievalWorldGenData.cs" />
+    <Compile Include="..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs"
+             Link="Linked\MedievalWorldGenerator.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="wwwroot\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SPWorldGen — Редактор генератора мира SS14</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">◈</div>
+      <div>
+        <div class="brand-title">SPWorldGen</div>
+        <div class="brand-sub">Ядро: <code>MedievalWorldGenerator.cs</code> (1:1)</div>
+      </div>
+      <span id="dirtyBadge" class="dirty-badge hidden" title="Есть несохранённые изменения">● Не сохранено</span>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btnUndo" class="btn" title="Отменить последнее изменение (Ctrl+Z)" disabled>↩</button>
+      <button id="btnRedo" class="btn" title="Повторить отменённое изменение (Ctrl+Y / Ctrl+Shift+Z)" disabled>↪</button>
+      <button id="btnHistory" class="btn" title="Открыть журнал изменений (Undo / Redo)">📜 Журнал (0)</button>
+      <button id="btnReload" class="btn" title="Перечитать world_gen_configs.yml, biomes.yml и poi_presets.yml с диска">↻ Перечитать YAML</button>
+      <button id="btnSave" class="btn btn-primary" title="Сохранить изменения обратно в SW-public-zak (с резервной копией в backups/)">💾 Сохранить в репо</button>
+      <button id="btnRandomSeed" class="btn" title="Сгенерировать случайный сид">🎲 Случайный сид</button>
+      <button id="btnExportPng" class="btn" title="Скачать текущий вид карты как PNG">📷 Экспорт PNG</button>
+      <button id="btnCommand" class="btn btn-accent" title="Показать команду запуска мира в игре">⌨ Команда для игры</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <nav class="tabs">
+        <button class="tab active" data-tab="world">Мир</button>
+        <button class="tab" data-tab="rivers">Реки и мосты</button>
+        <button class="tab" data-tab="biomes">Биомы</button>
+        <button class="tab" data-tab="maps">Карты</button>
+        <button class="tab" data-tab="poi">Тест / POI</button>
+      </nav>
+
+      <div class="sidebar-scroll">
+        <!-- TAB: WORLD -->
+        <section id="tab-world" class="tab-panel active"></section>
+
+        <!-- TAB: RIVERS & BRIDGES -->
+        <section id="tab-rivers" class="tab-panel"></section>
+
+        <!-- TAB: BIOMES -->
+        <section id="tab-biomes" class="tab-panel"></section>
+
+        <!-- TAB: MAPS (BRUSH & PNG) -->
+        <section id="tab-maps" class="tab-panel"></section>
+
+        <!-- TAB: TEST / POI -->
+        <section id="tab-poi" class="tab-panel"></section>
+      </div>
+    </aside>
+
+    <button id="btnToggleSidebar" class="sidebar-toggle" title="Свернуть/развернуть панель">‹</button>
+
+    <!-- Center Map Viewport -->
+    <section class="viewport-area">
+      <div class="canvas-toolbar">
+        <div class="tool-group">
+          <label class="inline-label">Режим:</label>
+          <select id="viewMode" class="select">
+            <option value="biomes">Биомы</option>
+            <option value="tiles">Тайлы SS14</option>
+            <option value="temperature">Температура (5 зон)</option>
+            <option value="elevation">Высота (рельеф)</option>
+            <option value="humidity">Влажность</option>
+            <option value="continentalness">Континентальность</option>
+            <option value="coastdist">До берега</option>
+          </select>
+        </div>
+
+        <div class="tool-group overlays">
+          <label class="chip"><input type="checkbox" id="ovChunks" checked /> Чанки 16×16</label>
+          <label class="chip"><input type="checkbox" id="ovRing" checked /> Граница R</label>
+          <label class="chip"><input type="checkbox" id="ovRivers" checked /> Реки</label>
+          <label class="chip"><input type="checkbox" id="ovRoads" checked /> Дороги</label>
+          <label class="chip"><input type="checkbox" id="ovBridges" checked /> Мосты</label>
+          <label class="chip"><input type="checkbox" id="ovFeatures" checked /> Объекты</label>
+          <div class="ov-dropdown">
+            <button id="btnOvMenu" class="btn btn-sm" type="button" title="Показать или скрыть отдельные типы объектов на карте">👁 Слои ▾</button>
+            <div id="ovMenu" class="ov-menu hidden">
+              <label class="ov-item"><input type="checkbox" id="ovStatics" checked /> Статик-зоны (POI)</label>
+              <label class="ov-item"><input type="checkbox" id="ovExclManual" checked /> Отступы рек (ручные)</label>
+              <label class="ov-item"><input type="checkbox" id="ovExclAuto" checked /> Отступы рек (авто)</label>
+              <label class="ov-item"><input type="checkbox" id="ovRoadTargets" checked /> Точки дорог</label>
+              <label class="ov-item"><input type="checkbox" id="ovRoadLinks" checked /> Связи дорог</label>
+              <label class="ov-item"><input type="checkbox" id="ovBridgePoints" checked /> Точки мостов</label>
+              <label class="ov-item"><input type="checkbox" id="ovRiverAnchors" checked /> Якоря рек</label>
+              <label class="ov-item"><input type="checkbox" id="ovCoverage" checked /> Зоны покрытия</label>
+              <label class="ov-item"><input type="checkbox" id="ovAmbientMasks" checked /> Маски эмбиента</label>
+              <label class="ov-item"><input type="checkbox" id="ovAmbientCircles" checked /> Круги эмбиента</label>
+              <label class="ov-item"><input type="checkbox" id="ovSpawnCurves" checked /> Кривые спавна</label>
+              <label class="ov-item"><input type="checkbox" id="ovLocationLines" checked /> Линии локаций</label>
+              <label class="ov-item"><input type="checkbox" id="ovZoneLabels" checked /> Подписи зон</label>
+              <div class="ov-actions">
+                <button id="btnOvShowAll" class="btn btn-xs" type="button">Показать все</button>
+                <button id="btnOvHideAll" class="btn btn-xs" type="button">Скрыть все</button>
+              </div>
+            </div>
+          </div>
+          <label class="chip chip-amber" title="Принудительно вызывать GenerateRegionPlan до 768×768 тайлов (медленнее, но 100% точно)"><input type="checkbox" id="forceExact" /> Точно 1:1</label>
+        </div>
+
+        <div class="tool-group right-group">
+          <button id="btnFit" class="btn btn-sm" title="Показать весь континент целиком">⤢ Вписать</button>
+          <button id="btnZoom1to1" class="btn btn-sm" title="Приблизить к центру (160×160 тайлов)">1:1</button>
+        </div>
+      </div>
+
+      <div id="canvasWrap" class="canvas-wrap">
+        <canvas id="mapCanvas"></canvas>
+
+        <!-- Stats Pill -->
+        <div id="statsPill" class="stats-pill">Загрузка…</div>
+
+        <!-- Active Drawing Tool Banner -->
+        <div id="toolBanner" class="tool-banner hidden"></div>
+
+        <!-- Legend -->
+        <div id="legend" class="legend"></div>
+
+        <!-- Floating History Journal Drawer -->
+        <div id="historyDrawer" class="history-drawer hidden">
+          <div class="inspector-head">
+            <span>Журнал изменений</span>
+            <div class="inspector-head-actions">
+              <button id="btnHistUndo" class="btn btn-xs" title="Отменить (Ctrl+Z)">↩</button>
+              <button id="btnHistRedo" class="btn btn-xs" title="Повторить (Ctrl+Y)">↪</button>
+              <button id="btnHistClear" class="btn btn-xs btn-danger" title="Очистить буфер">Очистить</button>
+              <button id="btnCloseHistory" class="btn btn-xs">✕</button>
+            </div>
+          </div>
+          <div id="historyBody" class="history-body"></div>
+        </div>
+
+        <!-- Floating Tile Inspector -->
+        <div id="inspector" class="inspector hidden">
+          <div class="inspector-head">
+            <span id="inspectorTitle">Инспектор тайла</span>
+            <div class="inspector-head-actions">
+              <button id="btnCopyTp" class="btn btn-xs" title="Скопировать команду телепорта">📋 /tp</button>
+              <button id="btnCloseInspector" class="btn btn-xs">✕</button>
+            </div>
+          </div>
+          <div id="inspectorBody" class="inspector-body"></div>
+        </div>
+      </div>
+
+      <footer class="statusbar">
+        <span id="stCursor">Тайл: — | Чанк: — | Лок.: —</span>
+        <span id="stSample">Биом: — | Высота: — | Темп.: —</span>
+        <span id="stZoom">Масштаб: —</span>
+      </footer>
+    </section>
+  </main>
+
+  <!-- Modal: Game Command -->
+  <div id="cmdModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span>Команда генерации мира в SS14</span>
+        <button id="btnCloseCmd" class="btn btn-xs">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint">Команды консоли администратора с текущими <b>радиусом</b>, <b>сидом</b> и <b>конфигом</b> (не забудьте сохранить YAML/PNG перед запуском!):</p>
+        <div class="field-label"><span>1. Тестовая игровая карта (всё включено)</span><code>mwgen_testmap</code></div>
+        <div class="cmd-row">
+          <code id="cmdOutput" class="cmd-box">mwgen_testmap 10 768 1337 5000</code>
+          <button id="btnCopyCmd" class="btn btn-primary btn-sm">Копировать</button>
+        </div>
+        <div class="field-label"><span>2. Режим маппинга (пауза, без выгрузки чанков)</span><code>mwgen_mapmode</code></div>
+        <div class="cmd-row">
+          <code id="cmdMapOutput" class="cmd-box">mwgen_mapmode 10 768 1337 5000 4 MedievalDefaultWorldGen</code>
+          <button id="btnCopyMapCmd" class="btn btn-accent btn-sm">Копировать</button>
+        </div>
+        <div class="field-label"><span>3. Сохранить чистую карту (.yml, только Static-чанки)</span><code>mwgen_savemap</code></div>
+        <div class="cmd-row">
+          <code id="cmdSaveOutput" class="cmd-box">mwgen_savemap /Maps/Imperial/Medieval/MedievalDefaultWorldGen.yml</code>
+          <button id="btnCopySaveCmd" class="btn btn-sm">Копировать</button>
+        </div>
+        <div class="field-label"><span>4. Перезапустить генератор (не трогая Static)</span><code>mwgen_regen</code></div>
+        <div class="cmd-row">
+          <code id="cmdRegenOutput" class="cmd-box">mwgen_regen 1337</code>
+          <button id="btnCopyRegenCmd" class="btn btn-sm">Копировать</button>
+        </div>
+        <div class="cmd-meta">
+          <label class="field-inline">Радиус границы мира (maxRange):
+            <input id="cmdMaxRange" type="number" min="256" max="50000" step="100" value="5000" />
+          </label>
+          <label class="field-inline">Радиус госта в маппинге (чанков):
+            <input id="cmdGhostRadius" type="number" min="0" max="12" step="1" value="4" />
+          </label>
+          <div id="cmdStats" class="hint"></div>
+        </div>
+        <p class="hint subtle">Внимание: <code>mwgen_testmap</code> и <code>mwgen_mapmode</code> принимают <b>полуразмеры</b> (от 0,0 до края). Для выделения построек мапперов используйте <code>mchunk_markstatic &lt;имя&gt; [halfTiles]</code>, затем сохраняйте через <code>mwgen_savemap</code> (НЕ обычный <code>savemap</code>).</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

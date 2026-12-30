@@ -1,0 +1,486 @@
+# Saved by SPWorldGen (linked to MedievalWorldGenerator.cs)
+- type: medievalWorldGenConfig
+  id: MedievalDefaultWorldGen
+
+  # Strict outer continent radius (orange debug ring).
+  islandRadius: 2048
+  islandCoastWidth: 120
+  continentEllipticity: 0.12
+  continentPeninsulaStrength: 0.14
+  continentBayDepth: 0.1
+  continentDetailAmplitude: 0.05
+  islandWarpAmplitude: 140
+  islandWarpFrequency: 0.0022
+  coastBandNoiseFrequency: 0.03
+
+  # Exact layered continent coastline transition (in tiles):
+  beachMinTiles: 3
+  beachMaxTiles: 7
+  coastSandWaterMinTiles: 2
+  coastSandWaterMaxTiles: 3
+  coastDeepSeabedTiles: 1
+  coastShallowsWaterTiles: 2
+  coastShallowsEmptyTiles: 1
+
+  # Water obstacles (rivers & painted lakes) beach & depth transition:
+  riverBeachMinTiles: 1
+  riverBeachMaxTiles: 2
+  riverShallowMinTiles: 2
+  riverShallowMaxTiles: 3
+
+  # Biome region size limits & border diffusion:
+  biomeMinSizeTiles: 48
+  biomeMaxSizeTiles: 160
+  biomeDiffusionRadiusTiles: 16
+  biomeDiffusionStrength: 0.2
+  biomeDiffusionNoiseFrequency: 0.18
+
+  # Multi-noise layers & 5 temperature bands:
+  continentalFrequency: 0.0022
+  elevationFrequency: 0.0045
+  elevationOctaves: 4
+  temperatureFrequency: 0.0011
+  humidityFrequency: 0.0018
+
+  tempVeryColdMax: -0.58
+  tempColdMax: -0.18
+  tempNormalMax: 0.22
+  tempWarmMax: 0.58
+
+  hillsThreshold: 0.36
+  mountainThreshold: 0.64
+
+  # Water obstacles (rivers & painted lakes)
+  enableRivers: false
+  enableAuthoredRivers: true
+  enableProceduralRiverCapture: true
+  proceduralRiverCount: 7
+  riverMinWidth: 6
+  riverMaxWidth: 13
+  riverMeanderStrength: 1
+  riverStaticChunkPadding: 4.5
+  riverFrequency: 0.0028
+  riverRidgeThreshold: 0.945
+
+  # Organic MST road network & bridges:
+  enableRoads: false
+  enableBridges: true
+  roadWidth: 3.2
+  bridgeWidth: 3.6
+  roadWarpAmplitude: 18
+  roadWarpFrequency: 0.015
+  generateDefaultRoadLoop: true
+  roadTile: FloorDirt
+  roadEdgeTile: MedievalFloorStone2
+  bridgesOnlyOnRoadsOrMarkers: true
+  bridgeMinSpacingChunks: 10
+  bridgeAvgSpacingChunks: 12
+  bridgeMaxSpacingChunks: 12
+  bridgeMaxSpanTiles: 28
+  bridgeCurvatureTiles: 1.5
+  stoneBridgeChance: 0.5
+  woodBridgeTile: FloorWoodLarge
+  woodBridgeRailing: WoodRailingScarlatto
+  woodBridgeOuterCornerRailing: WoodRailingCornerScarlatto
+  woodBridgeCornerRailing: WoodRailingCornerSmallScarlatto
+  stoneBridgeTile: MedievalFloorStone1
+  stoneBridgeRailing: StoneRailingScarlatto
+  stoneBridgeOuterCornerRailing: StoneRailingCornerScarlatto
+  stoneBridgeCornerRailing: StoneRailingCornerSmallScarlatto
+  bridgeRailingUnderlayEntity: FloorWaterFakeEntity
+  bridgeWaterEdgeTile: FloorSandDesert
+
+  # Manual image maps (optional PNG layers shared with SPWorldGen):
+  continentMaskPath: /WorldGen/Maps/MedievalDefaultWorldGen_continent_mask.png
+  continentMaskThreshold: 0.5
+  continentMaskEdgeWarp: 10
+  heightmapPath: /WorldGen/Maps/MedievalDefaultWorldGen_heightmap.png
+  heightmapBlend: 0.85
+  biomeMapPath: /WorldGen/Maps/MedievalDefaultWorldGen_biome_map.png
+  biomeMapEnabled: true
+  riverMaskPath: /WorldGen/Maps/MedievalDefaultWorldGen_river_mask.png
+  riverMaskThreshold: 0.5
+  riverMaskEnabled: true
+  roadMaskPath: /WorldGen/Maps/MedievalDefaultWorldGen_road_mask.png
+  roadMaskThreshold: 0.5
+  roadMaskEnabled: true
+  paintedRoadAutoBridges: true
+
+  # Per-biome YAML definitions:
+  enableFeatures: true
+  biomes:
+    DeepOcean: BiomeDeepOcean
+    Beach: BiomeBeach
+    RockyBeach: BiomeRockyBeach
+    River: BiomeRiver
+    Snow: BiomeSnow
+    Tundra: BiomeTundra
+    Taiga: BiomeTaiga
+    Plains: BiomePlains
+    Forest: BiomeForest
+    Swamp: BiomeSwamp
+    Hills: BiomeHills
+    Mountain: BiomeMountain
+    Savanna: BiomeSavanna
+    Badlands: BiomeBadlands
+    Desert: BiomeDesert
+
+  fixedPois: []
+  randomPois: []
+
+  staticZones: []
+  riverExclusionZones:
+  - name: "Отступ #1"
+    shape: Ellipse
+    minX: 166
+    minY: -214
+    maxX: 1628
+    maxY: 521
+  - name: "Отступ #3"
+    shape: Ellipse
+    minX: -363
+    minY: 134
+    maxX: 261
+    maxY: 859
+  - name: "Отступ #3"
+    shape: Ellipse
+    minX: -1110
+    minY: 409
+    maxX: -916
+    maxY: 600
+  - name: "Отступ #4"
+    shape: Rect
+    minX: -788
+    minY: -278
+    maxX: -569
+    maxY: 34
+  - name: "Отступ #5"
+    shape: Rect
+    minX: -590
+    minY: -525
+    maxX: -403
+    maxY: -179
+  - name: "Отступ #6"
+    shape: Rect
+    minX: -425
+    minY: -768
+    maxX: -241
+    maxY: -409
+  - name: "Отступ #7"
+    shape: Rect
+    minX: -231
+    minY: -991
+    maxX: -63
+    maxY: -632
+  - name: "Отступ #8"
+    shape: Rect
+    minX: -69
+    minY: -1330
+    maxX: 115
+    maxY: -855
+  - name: "Отступ #9"
+    shape: Rect
+    minX: -1291
+    minY: -816
+    maxX: 1494
+    maxY: -727
+  roadTargetPoints:
+  - id: rt_u15o6f9q0
+    name: "Точка #1"
+    x: -75
+    y: 507
+  - id: rt_9csiuibi7
+    name: "Точка #2"
+    x: -352
+    y: 366
+  - id: rt_9u7s6hd5w
+    name: "Точка #3"
+    x: 204
+    y: 666
+  - id: rt_ramkw6eno
+    name: "Точка #4"
+    x: -927
+    y: 499
+  - id: rt_xd35blg9a
+    name: "Точка #5"
+    x: -135
+    y: -590
+  - id: rt_39rjeujsw
+    name: "Точка #6"
+    x: -290
+    y: 129
+  - id: rt_rsv7qukdk
+    name: "Точка #7"
+    x: -32
+    y: -64
+  - id: rt_crmhlmomk
+    name: "Точка #8"
+    x: 195
+    y: -248
+  - id: rt_cfgq11vhq
+    name: "Точка #9"
+    x: 378
+    y: -604
+  - id: rt_rubqwjxbu
+    name: "Точка #10"
+    x: -165
+    y: -368
+  - id: rt_7rr2roylk
+    name: "Точка #11"
+    x: 391
+    y: -866
+  - id: rt_bur6wyzcd
+    name: "Точка #12"
+    x: 388
+    y: -1086
+  - id: rt_cbm22xzwj
+    name: "Точка #13"
+    x: 365
+    y: -1283
+  - id: rt_ql40iz0hg
+    name: "Точка #14"
+    x: 229
+    y: -1419
+  - id: rt_ov6udy0zb
+    name: "Точка #15"
+    x: -4
+    y: -1484
+  - id: rt_cdxeag1gy
+    name: "Точка #16"
+    x: -266
+    y: -1484
+  - id: rt_37rxgi2g8
+    name: "Точка #17"
+    x: -557
+    y: -1361
+  - id: rt_724kry3ah
+    name: "Точка #18"
+    x: -751
+    y: -1189
+  - id: rt_8ib8v73qv
+    name: "Точка #19"
+    x: -922
+    y: -960
+  - id: rt_lbd00r62o
+    name: "Точка #20"
+    x: -1026
+    y: -681
+  - id: rt_y33fd6agj
+    name: "Точка #21"
+    x: -1075
+    y: -517
+  - id: rt_2xewjub1g
+    name: "Точка #22"
+    x: -1062
+    y: -324
+  - id: rt_tu43zqbhd
+    name: "Точка #23"
+    x: -956
+    y: -207
+  - id: rt_dp5lrxc40
+    name: "Точка #24"
+    x: -858
+    y: -57
+  - id: rt_ed16ztdvr
+    name: "Точка #25"
+    x: -879
+    y: 61
+  - id: rt_n2blk7ebq
+    name: "Точка #26"
+    x: -935
+    y: 195
+  - id: rt_a44e4gi5b
+    name: "Точка #27"
+    x: -553
+    y: 500
+  - id: rt_x5y9mhixl
+    name: "Точка #28"
+    x: -571
+    y: 803
+  - id: rt_9st2mjk6y
+    name: "Точка #29"
+    x: -403
+    y: 1228
+  - id: rt_appeu6l92
+    name: "Точка #30"
+    x: -807
+    y: 1033
+  - id: rt_flpdipmmx
+    name: "Точка #31"
+    x: 414
+    y: 877
+  - id: rt_xa35bunct
+    name: "Точка #32"
+    x: 502
+    y: 1261
+  - id: rt_xpom08oaf
+    name: "Точка #33"
+    x: 747
+    y: 895
+  - id: rt_rm60uwp4n
+    name: "Точка #34"
+    x: 846
+    y: 1216
+  - id: rt_6pa2hoq2c
+    name: "Точка #35"
+    x: 1126
+    y: 1061
+  - id: rt_rubs3zr4h
+    name: "Точка #36"
+    x: 1019
+    y: 754
+  - id: rt_hhk973t0p
+    name: "Точка #37"
+    x: 1421
+    y: 556
+  - id: rt_sita68uo1
+    name: "Точка #38"
+    x: 428
+    y: 533
+  - id: rt_jc9je0vau
+    name: "Точка #39"
+    x: 740
+    y: 621
+  - id: rt_y1e5f3ysy
+    name: "Точка #40"
+    x: 471
+    y: -226
+  - id: rt_8l9n1gzfj
+    name: "Точка #41"
+    x: 587
+    y: -320
+  - id: rt_4cxeux043
+    name: "Точка #42"
+    x: 1010
+    y: -369
+  - id: rt_reel991ou
+    name: "Точка #43"
+    x: 1129
+    y: -109
+  - id: rt_s2sevj32k
+    name: "Точка #44"
+    x: 1454
+    y: -91
+  - id: rt_0pzkel4la
+    name: "Точка #45"
+    x: 1560
+    y: 172
+  - id: rt_f1y6jhaca
+    name: "Точка #46"
+    x: 1459
+    y: 219
+  - id: rt_ltzs1eawq
+    name: "Точка #47"
+    x: 1324
+    y: 158
+  - id: rt_hdnjhdbfd
+    name: "Точка #48"
+    x: 1171
+    y: 120
+  - id: rt_j76x84bzl
+    name: "Точка #49"
+    x: 1050
+    y: 192
+  - id: rt_b55ldrclv
+    name: "Точка #50"
+    x: 936
+    y: 334
+  - id: rt_7nshlxerf
+    name: "Точка #51"
+    x: 787
+    y: 354
+  - id: rt_wq3ay1fhl
+    name: "Точка #52"
+    x: 639
+    y: 446
+  - id: rt_kj1v88ikp
+    name: "Точка #53"
+    x: 566
+    y: -59
+  - id: rt_b75l9viym
+    name: "Точка #54"
+    x: 656
+    y: 16
+  - id: rt_7a0oz5jeb
+    name: "Точка #55"
+    x: 832
+    y: 35
+  - id: rt_sve1ajjxb
+    name: "Точка #56"
+    x: 970
+    y: 124
+  - id: rt_8133mmlbk
+    name: "Точка #57"
+    x: 938
+    y: -184
+  - id: rt_3t60uomtp
+    name: "Точка #58"
+    x: 1376
+    y: -379
+  - id: rt_2qgf59r4k
+    name: "Точка #59"
+    x: 750
+    y: -878
+  - id: rt_q76wz8rku
+    name: "Точка #60"
+    x: 1141
+    y: -868
+  - id: rt_i4wlqsw1q
+    name: "Точка #61"
+    x: -1329
+    y: 173
+  - id: rt_bz9bm50gy
+    name: "Точка #62"
+    x: -1142
+    y: 115
+  - id: rt_7d54864jr
+    name: "Точка #63"
+    x: -1322
+    y: 464
+  - id: rt_rasnwo56z
+    name: "Точка #64"
+    x: -1135
+    y: 509
+  - id: rt_q8xsis6lu
+    name: "Точка #65"
+    x: -1195
+    y: 954
+  - id: rt_tz5lvj7ra
+    name: "Точка #66"
+    x: -1460
+    y: 734
+  - id: rt_glg2y7jij
+    name: "Точка #67"
+    x: 25
+    y: -670
+  - id: rt_c9ycwdk8g
+    name: "Точка #68"
+    x: 240
+    y: -661
+  roadLinks:
+  - from: rt_rsv7qukdk
+    to: rt_39rjeujsw
+  - from: rt_q8xsis6lu
+    to: rt_appeu6l92
+  - from: rt_ramkw6eno
+    to: rt_a44e4gi5b
+  - from: rt_ramkw6eno
+    to: rt_n2blk7ebq
+  - from: rt_i4wlqsw1q
+    to: rt_7d54864jr
+  - from: rt_bz9bm50gy
+    to: rt_n2blk7ebq
+  - from: rt_rubqwjxbu
+    to: rt_rsv7qukdk
+  - from: rt_u15o6f9q0
+    to: rt_9u7s6hd5w
+  - from: rt_u15o6f9q0
+    to: rt_9csiuibi7
+  - from: rt_c9ycwdk8g
+    to: rt_glg2y7jij
+  blockedRoadLinks:
+  - from: rt_cfgq11vhq
+    to: rt_xd35blg9a
+  bridgePoints: []
+  coverageZones: []
+  ambientLayers: []

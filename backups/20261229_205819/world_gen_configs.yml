@@ -1,0 +1,139 @@
+# Saved by SPWorldGen (linked to MedievalWorldGenerator.cs)
+- type: medievalWorldGenConfig
+  id: MedievalDefaultWorldGen
+
+  # Strict outer continent radius (orange debug ring).
+  islandRadius: 2048
+  islandCoastWidth: 120
+  continentEllipticity: 0.12
+  continentPeninsulaStrength: 0.14
+  continentBayDepth: 0.1
+  continentDetailAmplitude: 0.05
+  islandWarpAmplitude: 140
+  islandWarpFrequency: 0.0022
+  coastBandNoiseFrequency: 0.03
+
+  # Exact layered continent coastline transition (in tiles):
+  beachMinTiles: 3
+  beachMaxTiles: 7
+  coastSandWaterMinTiles: 2
+  coastSandWaterMaxTiles: 3
+  coastDeepSeabedTiles: 1
+  coastShallowsWaterTiles: 2
+  coastShallowsEmptyTiles: 1
+
+  # River beach & depth transition:
+  riverBeachMinTiles: 1
+  riverBeachMaxTiles: 2
+  riverShallowMinTiles: 2
+  riverShallowMaxTiles: 3
+
+  # Lake beach & depth transition:
+  lakeBeachMinTiles: 1
+  lakeBeachMaxTiles: 2
+  lakeShallowMinTiles: 2
+  lakeShallowMaxTiles: 3
+
+  # Biome region size limits & border diffusion:
+  biomeMinSizeTiles: 48
+  biomeMaxSizeTiles: 160
+  biomeDiffusionRadiusTiles: 16
+  biomeDiffusionStrength: 0.2
+  biomeDiffusionNoiseFrequency: 0.18
+
+  # Multi-noise layers & 5 temperature bands:
+  continentalFrequency: 0.0022
+  elevationFrequency: 0.0045
+  elevationOctaves: 4
+  temperatureFrequency: 0.0011
+  humidityFrequency: 0.0018
+
+  tempVeryColdMax: -0.58
+  tempColdMax: -0.18
+  tempNormalMax: 0.22
+  tempWarmMax: 0.58
+
+  hillsThreshold: 0.36
+  mountainThreshold: 0.64
+
+  # Rivers & Lakes
+  enableRivers: false
+  enableAuthoredRivers: true
+  enableProceduralRiverCapture: true
+  proceduralRiverCount: 14
+  riverMinWidth: 6
+  riverMaxWidth: 13
+  riverMeanderStrength: 1
+  riverStaticChunkPadding: 4.5
+  riverFrequency: 0.0028
+  riverRidgeThreshold: 0.945
+
+  enableLakes: false
+  lakeFrequency: 0.0055
+  lakeNoiseThreshold: -0.34
+  lakeMaxElevation: 0.22
+
+  # Organic MST road network & bridges:
+  enableRoads: false
+  enableBridges: true
+  roadWidth: 3.2
+  bridgeWidth: 3.6
+  roadWarpAmplitude: 18
+  roadWarpFrequency: 0.015
+  generateDefaultRoadLoop: true
+  roadTile: FloorDirt
+  roadEdgeTile: MedievalFloorStone2
+  bridgeMinSpacingChunks: 10
+  bridgeAvgSpacingChunks: 12
+  bridgeMaxSpacingChunks: 12
+  bridgeMaxSpanTiles: 28
+  bridgeCurvatureTiles: 1.5
+  stoneBridgeChance: 0.5
+  woodBridgeTile: FloorWoodLarge
+  woodBridgeRailing: WoodRailingScarlatto
+  woodBridgeOuterCornerRailing: WoodRailingCornerScarlatto
+  woodBridgeCornerRailing: WoodRailingCornerSmallScarlatto
+  stoneBridgeTile: MedievalFloorStone1
+  stoneBridgeRailing: StoneRailingScarlatto
+  stoneBridgeOuterCornerRailing: StoneRailingCornerScarlatto
+  stoneBridgeCornerRailing: StoneRailingCornerSmallScarlatto
+  bridgeRailingUnderlayEntity: FloorWaterFakeEntity
+  bridgeWaterEdgeTile: FloorSandDesert
+
+  # Manual image maps (optional PNG layers shared with SPWorldGen):
+  continentMaskPath: /WorldGen/Maps/MedievalDefaultWorldGen_continent_mask.png
+  continentMaskThreshold: 0.5
+  continentMaskEdgeWarp: 10
+  heightmapPath: /WorldGen/Maps/MedievalDefaultWorldGen_heightmap.png
+  heightmapBlend: 0.85
+  biomeMapPath: /WorldGen/Maps/MedievalDefaultWorldGen_biome_map.png
+  biomeMapEnabled: true
+  riverMaskPath: /WorldGen/Maps/MedievalDefaultWorldGen_river_mask.png
+  riverMaskThreshold: 0.5
+  riverMaskEnabled: true
+  roadMaskThreshold: 0.5
+  roadMaskEnabled: true
+  paintedRoadAutoBridges: true
+
+  # Per-biome YAML definitions:
+  enableFeatures: true
+  biomes:
+    DeepOcean: BiomeDeepOcean
+    Beach: BiomeBeach
+    RockyBeach: BiomeRockyBeach
+    River: BiomeRiver
+    Lake: BiomeLake
+    Snow: BiomeSnow
+    Tundra: BiomeTundra
+    Taiga: BiomeTaiga
+    Plains: BiomePlains
+    Forest: BiomeForest
+    Swamp: BiomeSwamp
+    Hills: BiomeHills
+    Mountain: BiomeMountain
+    Savanna: BiomeSavanna
+    Badlands: BiomeBadlands
+    Desert: BiomeDesert
+
+  fixedPois: []
+  randomPois: []
