@@ -98,6 +98,8 @@ public sealed class MedievalWorldGenerator
     private readonly List<MedievalRoadEdgeInfo> _roadEdges = new();
     private readonly List<MedievalBridgePlacement> _bridges = new();
     private readonly List<MedievalBridgeOverrideData> _bridgeOverrides = new();
+    private readonly List<MedievalRoadTypeData> _roadTypes = new();
+    private readonly Dictionary<byte, MedievalRoadTypeData> _roadTypeByByte = new();
     private readonly Dictionary<string, float> _editorZoneRotations = new(StringComparer.Ordinal);
     private readonly Dictionary<Vector2i, MedievalBridgeKind> _paintedBridgeKinds = new();
     private readonly List<MedievalWorldGenZone> _configStaticZones = new();
@@ -314,6 +316,23 @@ public sealed class MedievalWorldGenerator
         _bridgeOverrides.Clear();
         if (overrides != null)
             _bridgeOverrides.AddRange(overrides);
+    }
+
+    public void SetRoadTypes(IReadOnlyList<MedievalRoadTypeData>? roadTypes)
+    {
+        _roadTypes.Clear();
+        _roadTypeByByte.Clear();
+        if (roadTypes == null)
+            return;
+
+        for (var i = 0; i < roadTypes.Count; i++)
+        {
+            var rt = roadTypes[i];
+            if (rt.ByteId == 0 || rt.ByteId == byte.MaxValue)
+                continue;
+            _roadTypes.Add(rt);
+            _roadTypeByByte[rt.ByteId] = rt;
+        }
     }
 
     /// <summary>
@@ -1339,6 +1358,29 @@ public sealed class MedievalWorldGenerator
                     else if (bp.Kind == MedievalBridgeMarkerKind.Wood)
                         forcedKind = MedievalBridgeKind.Wood;
                 }
+            }
+
+            // Otherwise honor the painted road type's preferred bridge material (e.g. Stone road -> Stone bridge).
+            if (forcedKind == null && _roadTypeByByte.Count > 0)
+            {
+                int stoneVotes = 0, woodVotes = 0;
+                for (var ci = 0; ci < component.Count; ci++)
+                {
+                    var cell = component[ci];
+                    var rel = new Vector2(cell.X * cellSize + cellSize * 0.5f + 0.5f, cell.Y * cellSize + cellSize * 0.5f + 0.5f);
+                    if (ImageMaps.TrySampleRoadTypeRaw(rel, _maxLandRadius, out var rtByte) &&
+                        _roadTypeByByte.TryGetValue(rtByte, out var rt))
+                    {
+                        if (string.Equals(rt.BridgeKind, "Stone", StringComparison.OrdinalIgnoreCase))
+                            stoneVotes++;
+                        else if (string.Equals(rt.BridgeKind, "Wood", StringComparison.OrdinalIgnoreCase))
+                            woodVotes++;
+                    }
+                }
+                if (stoneVotes > woodVotes)
+                    forcedKind = MedievalBridgeKind.Stone;
+                else if (woodVotes > stoneVotes)
+                    forcedKind = MedievalBridgeKind.Wood;
             }
 
             var kind = forcedKind ?? (Hash01(Seed, minX, minY, 443) < Config.StoneBridgeChance
@@ -3050,6 +3092,7 @@ public sealed class MedievalWorldGenerator
         }
 
         // Manual painted RoadMask layer (with optional automatic bridges across painted/procedural rivers & lakes).
+        byte paintedRoadTypeId = 0;
         if (!isBridge && !isRoad && Config.RoadMaskEnabled && ImageMaps?.HasRoadMask == true && coastalLayer != CoastalLayer.DeepOcean)
         {
             var rThr = Math.Clamp(Config.RoadMaskThreshold, 0.05f, 0.95f);
@@ -3067,6 +3110,7 @@ public sealed class MedievalWorldGenerator
                 else if (!isWater && coastalLayer != CoastalLayer.ShallowsEmpty)
                 {
                     isRoad = true;
+                    ImageMaps.TrySampleRoadTypeRaw(rel, _maxLandRadius, out paintedRoadTypeId);
                     paintedRoadEdge = rVal < rThr + 0.14f && Hash01(Seed, tileIndices.X, tileIndices.Y, 9) > 0.55f;
                 }
             }
@@ -3081,8 +3125,19 @@ public sealed class MedievalWorldGenerator
         }
         else if (isRoad)
         {
-            var isEdge = paintedRoadEdge || (distToRoad > Config.RoadWidth * 0.38f && Hash01(Seed, tileIndices.X, tileIndices.Y, 9) > 0.55f);
-            tileId = isEdge ? Config.RoadEdgeTile : Config.RoadTile;
+            var isEdge = distToRoad < float.MaxValue
+                ? (distToRoad > Config.RoadWidth * 0.38f && Hash01(Seed, tileIndices.X, tileIndices.Y, 9) > 0.55f)
+                : paintedRoadEdge;
+            if (paintedRoadTypeId != 0 && _roadTypeByByte.TryGetValue(paintedRoadTypeId, out var rt))
+            {
+                var baseTile = string.IsNullOrWhiteSpace(rt.Tile) ? Config.RoadTile : rt.Tile;
+                var edgeTile = string.IsNullOrWhiteSpace(rt.EdgeTile) ? baseTile : rt.EdgeTile;
+                tileId = isEdge ? edgeTile : baseTile;
+            }
+            else
+            {
+                tileId = isEdge ? Config.RoadEdgeTile : Config.RoadTile;
+            }
         }
         else if (isRiverCoastExit)
         {

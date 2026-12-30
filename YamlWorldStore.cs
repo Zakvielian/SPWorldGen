@@ -327,6 +327,17 @@ public sealed class WorldGenConfigDto
     public List<SpawnCurveDto> SpawnCurves { get; set; } = new();
 }
 
+public sealed class RoadTypeDto
+{
+    public string Id { get; set; } = string.Empty;
+    public byte ByteId { get; set; } = 1;
+    public string Name { get; set; } = string.Empty;
+    public string Tile { get; set; } = "FloorDirt";
+    public string EdgeTile { get; set; } = string.Empty;
+    public string ColorHex { get; set; } = "#8c6239";
+    public string BridgeKind { get; set; } = "Auto"; // "Auto" | "Wood" | "Stone"
+}
+
 public sealed class BridgeOverrideDto
 {
     public string Id { get; set; } = string.Empty;
@@ -370,6 +381,8 @@ public sealed class WorldStateDto
     public Dictionary<string, string> DefaultTileColors { get; set; } = new();
     public List<CustomBiomeSlotDto> CustomBiomeSlots { get; set; } = new();
     public List<BridgeOverrideDto> BridgeOverrides { get; set; } = new();
+    public List<RoadTypeDto> RoadTypes { get; set; } = new();
+    public string? RoadColorHex { get; set; }
     public Dictionary<string, float> ZoneRotations { get; set; } = new();
     public List<string> EnumBiomes { get; set; } = Enum.GetNames<MedievalWorldGenBiome>().ToList();
     public List<string> TemperatureBands { get; set; } = Enum.GetNames<MedievalTemperatureBand>().ToList();
@@ -421,6 +434,8 @@ public sealed class YamlWorldStore
         public Dictionary<string, string> TileColors { get; set; } = new();
         public List<CustomBiomeSlotDto> CustomBiomeSlots { get; set; } = new();
         public List<BridgeOverrideDto> BridgeOverrides { get; set; } = new();
+        public List<RoadTypeDto> RoadTypes { get; set; } = new();
+        public string? RoadColorHex { get; set; }
         public Dictionary<string, float> ZoneRotations { get; set; } = new();
     }
 
@@ -447,6 +462,7 @@ public sealed class YamlWorldStore
                     parsed.TileColors ??= new();
                     parsed.CustomBiomeSlots ??= new();
                     parsed.BridgeOverrides ??= new();
+                    parsed.RoadTypes ??= new();
                     parsed.ZoneRotations ??= new();
                     return parsed;
                 }
@@ -518,12 +534,23 @@ public sealed class YamlWorldStore
         return false;
     }
 
+    public static List<RoadTypeDto> DefaultRoadTypes() =>
+    [
+        new() { Id = "dirt", ByteId = 1, Name = "Грунтовая", Tile = "FloorDirt", EdgeTile = "", ColorHex = "#8c6239", BridgeKind = "Wood" },
+        new() { Id = "stone", ByteId = 2, Name = "Каменная", Tile = "MedievalFloorStone1", EdgeTile = "MedievalFloorStone2", ColorHex = "#7c8ba1", BridgeKind = "Stone" },
+        new() { Id = "wood", ByteId = 3, Name = "Деревянная", Tile = "FloorWoodLarge", EdgeTile = "", ColorHex = "#b07c48", BridgeKind = "Wood" }
+    ];
+
+    public static bool ParseHexColor(string? hex, out byte r, out byte g, out byte b) => TryParseHexBytes(hex, out r, out g, out b);
+
     private void SaveEditorMeta(
         List<BiomeDto> biomes,
         Dictionary<string, string> tileColors,
         List<CustomBiomeSlotDto> customSlots,
         List<BridgeOverrideDto>? bridgeOverrides = null,
-        Dictionary<string, float>? zoneRotations = null)
+        Dictionary<string, float>? zoneRotations = null,
+        List<RoadTypeDto>? roadTypes = null,
+        string? roadColorHex = null)
     {
         var meta = new EditorMetaDto();
         foreach (var b in biomes)
@@ -551,6 +578,16 @@ public sealed class YamlWorldStore
                     meta.BridgeOverrides.Add(bo);
             }
         }
+        if (roadTypes != null)
+        {
+            foreach (var rt in roadTypes)
+            {
+                if (rt != null && !string.IsNullOrWhiteSpace(rt.Id) && rt.ByteId >= 1 && rt.ByteId < byte.MaxValue)
+                    meta.RoadTypes.Add(rt);
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(roadColorHex))
+            meta.RoadColorHex = roadColorHex.Trim();
         if (zoneRotations != null)
         {
             foreach (var (k, v) in zoneRotations)
@@ -597,6 +634,8 @@ public sealed class YamlWorldStore
             DefaultTileColors = new Dictionary<string, string>(WorldRenderService.DefaultTileColors, StringComparer.Ordinal),
             CustomBiomeSlots = meta.CustomBiomeSlots,
             BridgeOverrides = meta.BridgeOverrides,
+            RoadTypes = meta.RoadTypes.Count > 0 ? meta.RoadTypes : DefaultRoadTypes(),
+            RoadColorHex = string.IsNullOrWhiteSpace(meta.RoadColorHex) ? "#74563a" : meta.RoadColorHex,
             ZoneRotations = new Dictionary<string, float>(meta.ZoneRotations, StringComparer.Ordinal),
             LoadedAtUtc = DateTimeOffset.UtcNow
         };
@@ -613,7 +652,9 @@ public sealed class YamlWorldStore
         Dictionary<string, string>? tileColors = null,
         List<CustomBiomeSlotDto>? customSlots = null,
         List<BridgeOverrideDto>? bridgeOverrides = null,
-        Dictionary<string, float>? zoneRotations = null)
+        Dictionary<string, float>? zoneRotations = null,
+        List<RoadTypeDto>? roadTypes = null,
+        string? roadColorHex = null)
     {
         if (string.IsNullOrWhiteSpace(config.Id))
             throw new InvalidOperationException("ID конфига генератора не может быть пустым.");
@@ -673,7 +714,9 @@ public sealed class YamlWorldStore
                 tileColors ?? new Dictionary<string, string>(),
                 customSlots ?? new List<CustomBiomeSlotDto>(),
                 bridgeOverrides,
-                zoneRotations);
+                zoneRotations,
+                roadTypes,
+                roadColorHex);
             saved.Add("editor_meta.json");
         }
 

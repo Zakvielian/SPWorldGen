@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("SPWorldGen")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+cb36a2b2d7172d168d6d69f60077de685d99d92b")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6b17cd3cf25c3b7c6e15a940d3f460ee67d70685")]
 [assembly: System.Reflection.AssemblyProductAttribute("SPWorldGen")]
 [assembly: System.Reflection.AssemblyTitleAttribute("SPWorldGen")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

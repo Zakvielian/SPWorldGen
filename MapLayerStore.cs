@@ -52,8 +52,31 @@ public sealed class MapLayerStore
     private string? _riverPath;
 
     private byte[]? _roadData;
+    private byte[]? _roadTypeData;
     private int _roadW, _roadH;
     private string? _roadPath;
+    private (byte ByteId, byte R, byte G, byte B)[] _roadPalette = Array.Empty<(byte, byte, byte, byte)>();
+
+    public void SyncRoadPalette(List<RoadTypeDto>? roadTypes)
+    {
+        lock (_lock)
+        {
+            if (roadTypes == null || roadTypes.Count == 0)
+            {
+                _roadPalette = Array.Empty<(byte, byte, byte, byte)>();
+                return;
+            }
+            var list = new List<(byte, byte, byte, byte)>(roadTypes.Count);
+            foreach (var rt in roadTypes)
+            {
+                if (rt == null || rt.ByteId == 0 || rt.ByteId == byte.MaxValue)
+                    continue;
+                YamlWorldStore.ParseHexColor(rt.ColorHex, out var r, out var g, out var b);
+                list.Add((rt.ByteId, r, g, b));
+            }
+            _roadPalette = list.ToArray();
+        }
+    }
 
     private readonly Dictionary<string, (byte[] Data, int W, int H, string? Path)> _ambientData = new(StringComparer.Ordinal);
 
@@ -67,7 +90,7 @@ public sealed class MapLayerStore
             _heightData = null; _heightW = _heightH = 0; _heightPath = config.HeightmapPath;
             _biomeData = null; _biomeW = _biomeH = 0; _biomePath = config.BiomeMapPath;
             _riverData = null; _riverW = _riverH = 0; _riverPath = config.RiverMaskPath;
-            _roadData = null; _roadW = _roadH = 0; _roadPath = config.RoadMaskPath;
+            _roadData = null; _roadTypeData = null; _roadW = _roadH = 0; _roadPath = config.RoadMaskPath;
 
             if (!string.IsNullOrWhiteSpace(config.ContinentMaskPath))
             {
@@ -101,7 +124,7 @@ public sealed class MapLayerStore
             {
                 var disk = ResolveDiskPath(repoPath, config.RoadMaskPath);
                 if (File.Exists(disk))
-                    SetGrayFromBytesNoLock("road", File.ReadAllBytes(disk), 0);
+                    SetRoadFromBytesNoLock(File.ReadAllBytes(disk));
             }
 
             _ambientData.Clear();
@@ -179,6 +202,7 @@ public sealed class MapLayerStore
                 RiverWidth = rv != null ? _riverW : 0,
                 RiverHeight = rv != null ? _riverH : 0,
                 RoadMask = rd,
+                RoadTypeMap = rd != null ? _roadTypeData : null,
                 RoadWidth = rd != null ? _roadW : 0,
                 RoadHeight = rd != null ? _roadH : 0,
                 AmbientMasks = am,
@@ -214,7 +238,7 @@ public sealed class MapLayerStore
                     SetGrayFromBytesNoLock("river", pngBytes, 0);
                     break;
                 case "road":
-                    SetGrayFromBytesNoLock("road", pngBytes, 0);
+                    SetRoadFromBytesNoLock(pngBytes);
                     break;
                 default:
                     throw new ArgumentException($"Неизвестный слой карты: {layer}");
@@ -248,7 +272,7 @@ public sealed class MapLayerStore
                     _riverData = data; _riverW = w; _riverH = h;
                     break;
                 case "road":
-                    _roadData = data; _roadW = w; _roadH = h;
+                    _roadData = data; _roadTypeData = null; _roadW = w; _roadH = h;
                     break;
                 default:
                     throw new ArgumentException($"Ожидается grayscale-слой, получен: {layer}");
@@ -294,7 +318,7 @@ public sealed class MapLayerStore
                     _riverData = null; _riverW = _riverH = 0; _riverPath = null;
                     break;
                 case "road":
-                    _roadData = null; _roadW = _roadH = 0; _roadPath = null;
+                    _roadData = null; _roadTypeData = null; _roadW = _roadH = 0; _roadPath = null;
                     break;
                 default:
                     throw new ArgumentException($"Неизвестный слой карты: {layer}");
@@ -325,7 +349,7 @@ public sealed class MapLayerStore
             if (norm == "river" && _riverData != null)
                 return EncodeGrayPng(_riverData, _riverW, _riverH);
             if (norm == "road" && _roadData != null)
-                return EncodeGrayPng(_roadData, _roadW, _roadH);
+                return EncodeRoadPng(_roadData, _roadTypeData, _roadW, _roadH, _roadPalette);
             return null;
         }
     }
@@ -402,7 +426,7 @@ public sealed class MapLayerStore
 
             if (_roadData != null)
             {
-                SaveOne($"{safeId}_road_mask.png", EncodeGrayPng(_roadData, _roadW, _roadH), p =>
+                SaveOne($"{safeId}_road_mask.png", EncodeRoadPng(_roadData, _roadTypeData, _roadW, _roadH, _roadPalette), p =>
                 {
                     _roadPath = p;
                     config.RoadMaskPath = p;
@@ -486,8 +510,87 @@ public sealed class MapLayerStore
         }
         else
         {
-            _roadData = buf; _roadW = w; _roadH = h;
+            _roadData = buf; _roadTypeData = null; _roadW = w; _roadH = h;
         }
+    }
+
+    private void SetRoadFromBytesNoLock(byte[] bytes)
+    {
+        using var img = Image.Load<Rgba32>(bytes);
+        if (img.Width > MaxDimension || img.Height > MaxDimension)
+            img.Mutate(x => x.Resize(new ResizeOptions
+            {
+                Size = new Size(MaxDimension, MaxDimension),
+                Mode = ResizeMode.Max,
+                Sampler = KnownResamplers.NearestNeighbor
+            }));
+
+        var w = img.Width;
+        var h = img.Height;
+        var mask = new byte[w * h];
+        var types = new byte[w * h];
+        var pal = _roadPalette;
+        img.ProcessPixelRows(acc =>
+        {
+            for (var y = 0; y < h; y++)
+            {
+                var row = acc.GetRowSpan(y);
+                var dst = y * w;
+                for (var x = 0; x < w; x++)
+                {
+                    var p = row[x];
+                    var (m, t) = MedievalWorldGenImageMaps.DecodeRoadPixel(p.R, p.G, p.B, p.A, pal);
+                    mask[dst + x] = m;
+                    types[dst + x] = t;
+                }
+            }
+        });
+
+        _roadData = mask;
+        _roadTypeData = types;
+        _roadW = w;
+        _roadH = h;
+    }
+
+    private static byte[] EncodeRoadPng(byte[] mask, byte[]? types, int w, int h, (byte ByteId, byte R, byte G, byte B)[] palette)
+    {
+        using var img = new Image<Rgba32>(w, h);
+        img.ProcessPixelRows(acc =>
+        {
+            for (var y = 0; y < h; y++)
+            {
+                var row = acc.GetRowSpan(y);
+                var src = y * w;
+                for (var x = 0; x < w; x++)
+                {
+                    var m = mask[src + x];
+                    if (m == 0)
+                    {
+                        row[x] = new Rgba32(0, 0, 0, 255);
+                        continue;
+                    }
+                    var t = types != null && src + x < types.Length ? types[src + x] : (byte) 0;
+                    if (t != 0)
+                    {
+                        var found = false;
+                        for (var i = 0; i < palette.Length; i++)
+                        {
+                            if (palette[i].ByteId == t)
+                            {
+                                row[x] = new Rgba32(palette[i].R, palette[i].G, palette[i].B, 255);
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (found) continue;
+                    }
+                    row[x] = new Rgba32(m, m, m, 255);
+                }
+            }
+        });
+        using var ms = new MemoryStream();
+        img.SaveAsPng(ms);
+        return ms.ToArray();
     }
 
     private void SetBiomeFromBytesNoLock(byte[] bytes)

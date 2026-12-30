@@ -51,6 +51,8 @@ public sealed class RenderRequestDto
     public Dictionary<string, string>? TileColors { get; set; }
     public List<CustomBiomeSlotDto>? CustomBiomeSlots { get; set; }
     public List<BridgeOverrideDto>? BridgeOverrides { get; set; }
+    public List<RoadTypeDto>? RoadTypes { get; set; }
+    public string? RoadColorHex { get; set; }
     public Dictionary<string, float>? ZoneRotations { get; set; }
 }
 
@@ -65,6 +67,8 @@ public sealed class OverlaysRequestDto
     public List<PoiPresetDto>? PoiPresets { get; set; }
     public List<CustomBiomeSlotDto>? CustomBiomeSlots { get; set; }
     public List<BridgeOverrideDto>? BridgeOverrides { get; set; }
+    public List<RoadTypeDto>? RoadTypes { get; set; }
+    public string? RoadColorHex { get; set; }
     public Dictionary<string, float>? ZoneRotations { get; set; }
 }
 
@@ -80,6 +84,8 @@ public sealed class InspectRequestDto
     public List<PoiPresetDto>? PoiPresets { get; set; }
     public List<CustomBiomeSlotDto>? CustomBiomeSlots { get; set; }
     public List<BridgeOverrideDto>? BridgeOverrides { get; set; }
+    public List<RoadTypeDto>? RoadTypes { get; set; }
+    public string? RoadColorHex { get; set; }
     public Dictionary<string, float>? ZoneRotations { get; set; }
 }
 
@@ -155,9 +161,11 @@ public sealed class WorldRenderService
         List<PoiPresetDto>? poiPresets,
         List<CustomBiomeSlotDto>? customSlots = null,
         List<BridgeOverrideDto>? bridgeOverrides = null,
-        Dictionary<string, float>? zoneRotations = null)
+        Dictionary<string, float>? zoneRotations = null,
+        List<RoadTypeDto>? roadTypes = null)
     {
         YamlWorldStore.SyncCustomBiomePalette(customSlots);
+        _mapStore.SyncRoadPalette(roadTypes);
         var imageMaps = _mapStore.BuildSnapshot();
         var keyObj = new
         {
@@ -170,6 +178,7 @@ public sealed class WorldRenderService
             customSlots,
             bridgeOverrides,
             zoneRotations,
+            roadTypes,
             mapsVersion = imageMaps?.VersionTag ?? ""
         };
         var keyJson = JsonSerializer.Serialize(keyObj, _jsonOpts);
@@ -183,7 +192,7 @@ public sealed class WorldRenderService
         var cfgProto = YamlWorldStore.ToConfigPrototype(config, customSlots);
         var biomeMap = YamlWorldStore.ToBiomePrototypeMap(config, biomes, customSlots);
         var gen = new MedievalWorldGenerator(cfgProto, seed, Vector2.Zero, biomeMap, imageMaps: imageMaps);
-        var zones = ApplyWorldExtras(gen, cfgProto, config, staticBoxes, riverAnchors, poiPresets, bridgeOverrides, zoneRotations);
+        var zones = ApplyWorldExtras(gen, cfgProto, config, staticBoxes, riverAnchors, poiPresets, bridgeOverrides, zoneRotations, roadTypes);
 
         sw.Stop();
         _cachedVersion = version;
@@ -214,13 +223,39 @@ public sealed class WorldRenderService
         List<RiverAnchorInputDto>? riverAnchors,
         List<PoiPresetDto>? poiPresets,
         List<BridgeOverrideDto>? bridgeOverrides = null,
-        Dictionary<string, float>? zoneRotations = null)
+        Dictionary<string, float>? zoneRotations = null,
+        List<RoadTypeDto>? roadTypes = null)
     {
         var runtimeZones = new List<MedievalWorldGenZone>();
         var runtimeExclusions = new List<MedievalWorldGenZone>();
         var hubs = new List<Vector2>();
 
         gen.SetEditorZoneRotations(zoneRotations);
+
+        if (roadTypes != null && roadTypes.Count > 0)
+        {
+            var rtList = new List<MedievalRoadTypeData>(roadTypes.Count);
+            foreach (var rt in roadTypes)
+            {
+                if (rt == null || string.IsNullOrWhiteSpace(rt.Id) || rt.ByteId == 0 || rt.ByteId == byte.MaxValue)
+                    continue;
+                YamlWorldStore.ParseHexColor(rt.ColorHex, out var r, out var g, out var b);
+                rtList.Add(new MedievalRoadTypeData(
+                    rt.Id.Trim(),
+                    rt.ByteId,
+                    rt.Name ?? string.Empty,
+                    rt.Tile ?? "FloorDirt",
+                    rt.EdgeTile ?? string.Empty,
+                    string.IsNullOrWhiteSpace(rt.ColorHex) ? "#8c6239" : rt.ColorHex.Trim(),
+                    r, g, b,
+                    string.IsNullOrWhiteSpace(rt.BridgeKind) ? "Auto" : rt.BridgeKind.Trim()));
+            }
+            gen.SetRoadTypes(rtList);
+        }
+        else
+        {
+            gen.SetRoadTypes(null);
+        }
 
         if (bridgeOverrides != null && bridgeOverrides.Count > 0)
         {
@@ -373,7 +408,7 @@ public sealed class WorldRenderService
         {
             var (gen, version, genMs, _) = GetOrBuildGenerator(
                 req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets,
-                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations);
+                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations, req.RoadTypes);
 
             var sw = Stopwatch.StartNew();
             var tMinX = (int)MathF.Floor(minX);
@@ -402,6 +437,8 @@ public sealed class WorldRenderService
                 var plan = gen.GenerateRegionPlan(new Vector2i(tMinX, tMinY), spanX, spanY);
                 var biomeColorLut = BuildBiomeColorLookup(req.Config, req.Biomes, req.CustomBiomeSlots);
                 var tileColorLut = BuildTileColorLookup(req.TileColors);
+                var roadColorLut = BuildRoadColorLookup(req.RoadTypes, req.TileColors);
+                var defaultRoadRgb = ParseRoadDefaultRgb(req.RoadColorHex, req.Config.RoadTile, tileColorLut);
                 var samples = plan.Samples;
                 for (var py = 0; py < outH; py++)
                 {
@@ -415,7 +452,7 @@ public sealed class WorldRenderService
                         var wx = minX + (px + 0.5f) * tilesPerPxX;
                         var tx = Math.Clamp((int)MathF.Floor(wx) - tMinX, 0, spanX - 1);
                         ref readonly var s = ref samples[rowBase + tx];
-                        var (r, g, b) = SampleToRgb(in s, mode, gen.IslandRadius, gen.MaxOuterWaterBand, biomeColorLut, tileColorLut);
+                        var (r, g, b) = SampleToRgb(in s, mode, gen.IslandRadius, gen.MaxOuterWaterBand, biomeColorLut, tileColorLut, roadColorLut, defaultRoadRgb);
                         var idx = outRow + px * 4;
                         rgba[idx] = r;
                         rgba[idx + 1] = g;
@@ -461,6 +498,8 @@ public sealed class WorldRenderService
                 // Overview mode: sample 1 value per output pixel in parallel (SampleTile is pure read-only).
                 var biomeColorLut = BuildBiomeColorLookup(req.Config, req.Biomes, req.CustomBiomeSlots);
                 var tileColorLut = BuildTileColorLookup(req.TileColors);
+                var roadColorLut = BuildRoadColorLookup(req.RoadTypes, req.TileColors);
+                var defaultRoadRgb = ParseRoadDefaultRgb(req.RoadColorHex, req.Config.RoadTile, tileColorLut);
                 var perRowCounts = new int[outH][];
                 Parallel.For(0, outH, py =>
                 {
@@ -473,7 +512,7 @@ public sealed class WorldRenderService
                         var wx = minX + (px + 0.5f) * tilesPerPxX;
                         var tx = (int)MathF.Floor(wx);
                         var s = gen.SampleTile(new Vector2i(tx, ty));
-                        var (r, g, b) = SampleToRgb(in s, mode, gen.IslandRadius, gen.MaxOuterWaterBand, biomeColorLut, tileColorLut);
+                        var (r, g, b) = SampleToRgb(in s, mode, gen.IslandRadius, gen.MaxOuterWaterBand, biomeColorLut, tileColorLut, roadColorLut, defaultRoadRgb);
                         var idx = outRow + px * 4;
                         rgba[idx] = r;
                         rgba[idx + 1] = g;
@@ -557,7 +596,7 @@ public sealed class WorldRenderService
         {
             var (gen, version, genMs, staticBoxes) = GetOrBuildGenerator(
                 req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets,
-                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations);
+                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations, req.RoadTypes);
 
             if (!string.IsNullOrEmpty(req.KnownGenVersion) &&
                 string.Equals(req.KnownGenVersion, version, StringComparison.Ordinal))
@@ -780,7 +819,7 @@ public sealed class WorldRenderService
         {
             var (gen, version, _, staticBoxes) = GetOrBuildGenerator(
                 req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets,
-                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations);
+                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations, req.RoadTypes);
 
             var chunkX = FloorDiv(req.TileX, 16);
             var chunkY = FloorDiv(req.TileY, 16);
@@ -1212,13 +1251,55 @@ public sealed class WorldRenderService
         return map;
     }
 
+    private static Dictionary<string, (byte R, byte G, byte B)> BuildRoadColorLookup(
+        List<RoadTypeDto>? roadTypes,
+        Dictionary<string, string>? tileColors)
+    {
+        var map = new Dictionary<string, (byte R, byte G, byte B)>(StringComparer.Ordinal);
+        if (roadTypes != null)
+        {
+            foreach (var rt in roadTypes)
+            {
+                if (rt == null || string.IsNullOrWhiteSpace(rt.Tile))
+                    continue;
+                if (YamlWorldStore.ParseHexColor(rt.ColorHex, out var r, out var g, out var b))
+                {
+                    map[rt.Tile.Trim()] = (r, g, b);
+                    if (!string.IsNullOrWhiteSpace(rt.EdgeTile))
+                    {
+                        var et = rt.EdgeTile.Trim();
+                        if (tileColors != null && tileColors.TryGetValue(et, out var etHex) && YamlWorldStore.ParseHexColor(etHex, out var er, out var eg, out var eb))
+                            map[et] = (er, eg, eb);
+                        else
+                            map[et] = ((byte)Math.Clamp(r * 0.9f, 0, 255), (byte)Math.Clamp(g * 0.9f, 0, 255), (byte)Math.Clamp(b * 0.9f, 0, 255));
+                    }
+                }
+            }
+        }
+        return map;
+    }
+
+    private static (byte R, byte G, byte B) ParseRoadDefaultRgb(
+        string? roadColorHex,
+        string? roadTile,
+        Dictionary<string, (byte R, byte G, byte B)> tileColorLut)
+    {
+        if (YamlWorldStore.ParseHexColor(roadColorHex, out var r, out var g, out var b))
+            return (r, g, b);
+        if (!string.IsNullOrWhiteSpace(roadTile) && tileColorLut.TryGetValue(roadTile.Trim(), out var trgb))
+            return trgb;
+        return (116, 86, 58);
+    }
+
     private static (byte R, byte G, byte B) SampleToRgb(
         in MedievalWorldGenTerrainSample s,
         string mode,
         float islandRadius,
         int maxOuterWaterBand,
         (byte R, byte G, byte B)?[] biomeColorLut,
-        Dictionary<string, (byte R, byte G, byte B)> tileColorLut)
+        Dictionary<string, (byte R, byte G, byte B)> tileColorLut,
+        Dictionary<string, (byte R, byte G, byte B)>? roadColorLut = null,
+        (byte R, byte G, byte B)? defaultRoadRgb = null)
     {
         switch (mode)
         {
@@ -1287,19 +1368,28 @@ public sealed class WorldRenderService
             }
 
             default: // "biomes"
-                return BiomeSampleColor(in s, biomeColorLut);
+                return BiomeSampleColor(in s, biomeColorLut, roadColorLut, defaultRoadRgb, tileColorLut);
         }
     }
 
     private static (byte R, byte G, byte B) BiomeSampleColor(
         in MedievalWorldGenTerrainSample s,
-        (byte R, byte G, byte B)?[] biomeColorLut)
+        (byte R, byte G, byte B)?[] biomeColorLut,
+        Dictionary<string, (byte R, byte G, byte B)>? roadColorLut = null,
+        (byte R, byte G, byte B)? defaultRoadRgb = null,
+        Dictionary<string, (byte R, byte G, byte B)>? tileColorLut = null)
     {
         if (s.IsBridge)
             return s.BridgeKind == MedievalBridgeKind.Stone ? ((byte)154, (byte)156, (byte)162) : ((byte)146, (byte)96, (byte)54);
 
         if (s.IsRoad)
-            return (116, 86, 58);
+        {
+            if (roadColorLut != null && roadColorLut.TryGetValue(s.TileId, out var rrgb))
+                return rrgb;
+            if (tileColorLut != null && tileColorLut.TryGetValue(s.TileId, out var trgb) && !string.Equals(s.TileId, "FloorDirt", StringComparison.Ordinal))
+                return trgb;
+            return defaultRoadRgb ?? ((byte)116, (byte)86, (byte)58);
+        }
 
         if (s.WaterEntityProto != null)
         {

@@ -173,6 +173,7 @@ internal static class Program
             case "/api/state" when req.HttpMethod == "GET":
             {
                 var state = store.Load();
+                mapStore.SyncRoadPalette(state.RoadTypes);
                 mapStore.LoadFromRepo(store.RepoPath, state.Config);
                 renderer.InvalidateCache();
                 await WriteJsonAsync(resp, 200, new
@@ -195,6 +196,7 @@ internal static class Program
             {
                 renderer.InvalidateCache();
                 var state = store.Load();
+                mapStore.SyncRoadPalette(state.RoadTypes);
                 mapStore.LoadFromRepo(store.RepoPath, state.Config);
                 await WriteJsonAsync(resp, 200, new
                 {
@@ -243,6 +245,8 @@ internal static class Program
                 if (commaIdx >= 0)
                     b64 = b64[(commaIdx + 1)..];
                 var bytes = Convert.FromBase64String(b64);
+                if (body.RoadTypes != null)
+                    mapStore.SyncRoadPalette(body.RoadTypes);
                 var meta = mapStore.SetFromPngBytes(body.Layer, bytes);
                 renderer.InvalidateCache();
                 await WriteJsonAsync(resp, 200, new { ok = true, maps = meta });
@@ -293,6 +297,8 @@ internal static class Program
                     return;
                 }
 
+                if (body.RoadTypes != null)
+                    mapStore.SyncRoadPalette(body.RoadTypes);
                 // Persist active PNG layers first so world_gen_configs.yml references the exact saved paths.
                 var (savedMaps, mapBackupDir) = mapStore.SaveActiveToRepo(store.RepoPath, store.BackupsDir, body.Config);
                 var result = store.Save(
@@ -305,7 +311,9 @@ internal static class Program
                     body.TileColors,
                     body.CustomBiomeSlots,
                     body.BridgeOverrides,
-                    body.ZoneRotations);
+                    body.ZoneRotations,
+                    body.RoadTypes,
+                    body.RoadColorHex);
 
                 if (savedMaps.Count > 0)
                 {
@@ -426,6 +434,7 @@ internal static class Program
     {
         public string? Layer { get; set; }
         public string? PngBase64 { get; set; }
+        public List<RoadTypeDto>? RoadTypes { get; set; }
     }
 
     private sealed class MapCaptureRequestDto
@@ -451,6 +460,8 @@ internal static class Program
         public Dictionary<string, string>? TileColors { get; set; }
         public List<CustomBiomeSlotDto>? CustomBiomeSlots { get; set; }
         public List<BridgeOverrideDto>? BridgeOverrides { get; set; }
+        public List<RoadTypeDto>? RoadTypes { get; set; }
+        public string? RoadColorHex { get; set; }
         public Dictionary<string, float>? ZoneRotations { get; set; }
     }
 

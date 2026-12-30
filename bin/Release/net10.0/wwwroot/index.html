@@ -214,20 +214,31 @@
           <button id="btnCopyCmd" class="btn btn-primary btn-sm">Копировать</button>
         </div>
 
-        <div class="field-label"><span>2. Запечь карту в чистый прототип (.yml без WorldGen)</span><code>mwgen_bake</code></div>
+        <div class="field-label"><span>2. Режим маппинга (пауза, без выгрузки чанков)</span><code>mwgen_mapmode</code></div>
+        <div class="cmd-row">
+          <code id="cmdMapOutput" class="cmd-box">mwgen_mapmode 10 768 1337 5000 4 MedievalDefaultWorldGen</code>
+          <button id="btnCopyMapCmd" class="btn btn-accent btn-sm">Копировать</button>
+        </div>
+
+        <div class="field-label"><span>3. Запечь карту в чистый прототип (.yml без WorldGen)</span><code>mwgen_bake</code></div>
         <div class="cmd-row">
           <code id="cmdBakeOutput" class="cmd-box">mwgen_bake /Maps/Imperial/MedievalWorld/baked_768.yml</code>
-          <button id="btnCopyBakeCmd" class="btn btn-accent btn-sm">Копировать</button>
+          <button id="btnCopyBakeCmd" class="btn btn-sm">Копировать</button>
+        </div>
+
+        <div class="cmd-meta" style="margin-top:8px">
+          <label class="field-inline">Радиус госта в маппинге (чанков):
+            <input id="cmdGhostRadius" type="number" min="0" max="12" step="1" value="4" />
+          </label>
+          <label class="field-inline">Радиус границы мира (maxRange):
+            <input id="cmdMaxRange" type="number" min="256" max="50000" step="100" value="5000" />
+          </label>
+          <div id="cmdStats" class="hint"></div>
         </div>
 
         <details class="proto-details" style="margin-top:10px">
-          <summary>Устаревшие команды (режим чанков / маппинга)</summary>
+          <summary>Дополнительные команды (savemap / regen)</summary>
           <div style="margin-top:8px">
-            <div class="field-label"><span>Режим маппинга</span><code>mwgen_mapmode</code></div>
-            <div class="cmd-row">
-              <code id="cmdMapOutput" class="cmd-box">mwgen_mapmode 10 768 1337 5000 4 MedievalDefaultWorldGen</code>
-              <button id="btnCopyMapCmd" class="btn btn-sm">Копировать</button>
-            </div>
             <div class="field-label"><span>Сохранить Static-чанки</span><code>mwgen_savemap</code></div>
             <div class="cmd-row">
               <code id="cmdSaveOutput" class="cmd-box">mwgen_savemap /Maps/Imperial/Medieval/MedievalDefaultWorldGen.yml</code>
@@ -238,18 +249,8 @@
               <code id="cmdRegenOutput" class="cmd-box">mwgen_regen 1337</code>
               <button id="btnCopyRegenCmd" class="btn btn-sm">Копировать</button>
             </div>
-            <label class="field-inline" style="margin-top:6px">Радиус госта в маппинге (чанков):
-              <input id="cmdGhostRadius" type="number" min="0" max="12" step="1" value="4" />
-            </label>
           </div>
         </details>
-
-        <div class="cmd-meta" style="margin-top:10px">
-          <label class="field-inline">Радиус границы мира (maxRange):
-            <input id="cmdMaxRange" type="number" min="256" max="50000" step="100" value="5000" />
-          </label>
-          <div id="cmdStats" class="hint"></div>
-        </div>
       </div>
     </div>
   </div>

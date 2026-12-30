@@ -11,6 +11,8 @@
     customBiomeSlots: [],
     tileColors: {},
     defaultTileColors: {},
+    roadTypes: [],
+    roadColorHex: "#74563a",
     bridgeOverrides: [],
     poiPresets: [],
     backups: [],
@@ -46,6 +48,8 @@
       smoothRadius: 2,
       flatLevel: 0.65,
       biomeHex: "#366c38",
+      roadTypeId: "dirt",
+      roadColorHex: "#8c6239",
       overlayOpacity: 0.38
     },
     mapsMeta: null,
@@ -215,6 +219,8 @@
       biomes: app.biomes,
       customBiomeSlots: app.customBiomeSlots,
       tileColors: app.tileColors,
+      roadTypes: app.roadTypes,
+      roadColorHex: app.roadColorHex,
       bridgeOverrides: app.bridgeOverrides,
       poiPresets: app.poiPresets,
       seed: app.seed
@@ -310,6 +316,8 @@
     app.biomes = parsed.biomes || [];
     app.customBiomeSlots = parsed.customBiomeSlots || [];
     app.tileColors = parsed.tileColors || {};
+    app.roadTypes = parsed.roadTypes || [];
+    app.roadColorHex = parsed.roadColorHex || "#74563a";
     app.bridgeOverrides = parsed.bridgeOverrides || [];
     app.poiPresets = parsed.poiPresets || [];
     if (typeof parsed.seed === "number") {
@@ -643,6 +651,12 @@
       app.config.bridgePoints = app.config.bridgePoints || [];
       ensureAllNodeIds();
       applyZoneRotationsMap(data.state.zoneRotations || {});
+      app.roadTypes = data.state.roadTypes || [];
+      app.roadColorHex = data.state.roadColorHex || "#74563a";
+      if (app.roadTypes.length > 0 && !app.roadTypes.some((rt) => rt.id === app.brush.roadTypeId)) {
+        app.brush.roadTypeId = app.roadTypes[0].id;
+        app.brush.roadColorHex = app.roadTypes[0].colorHex || "#8c6239";
+      }
       app.bridgeOverrides = data.state.bridgeOverrides || [];
       if (app.config.bridgesOnlyOnRoadsOrMarkers === undefined)
         app.config.bridgesOnlyOnRoadsOrMarkers = true;
@@ -687,6 +701,8 @@
         biomes: app.biomes,
         customBiomeSlots: app.customBiomeSlots,
         tileColors: app.tileColors,
+        roadTypes: app.roadTypes,
+        roadColorHex: app.roadColorHex,
         bridgeOverrides: app.bridgeOverrides,
         zoneRotations: buildZoneRotationsMap(),
         poiPresets: app.poiPresets,
@@ -745,6 +761,8 @@
       biomes: app.biomes,
       customBiomeSlots: app.customBiomeSlots,
       tileColors: app.tileColors,
+      roadTypes: app.roadTypes,
+      roadColorHex: app.roadColorHex,
       bridgeOverrides: app.bridgeOverrides,
       zoneRotations: buildZoneRotationsMap(),
       seed: app.seed,
@@ -827,6 +845,8 @@
         config: app.config,
         biomes: app.biomes,
         customBiomeSlots: app.customBiomeSlots,
+        roadTypes: app.roadTypes,
+        roadColorHex: app.roadColorHex,
         bridgeOverrides: app.bridgeOverrides,
         zoneRotations: buildZoneRotationsMap(),
         seed: app.seed,
@@ -1842,8 +1862,10 @@
         ctx.fill();
         ctx.stroke();
       } else if (layer === "road") {
-        ctx.fillStyle = "rgba(228, 172, 92, 0.58)";
-        ctx.strokeStyle = "#ffd185";
+        const rHex = app.brush.mode === "erase" ? "#111111" : (app.brush.roadColorHex || "#e4ac5c");
+        const rgb = hexToRgb(rHex);
+        ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},0.65)`;
+        ctx.strokeStyle = rHex;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(c.x, c.y, radPx, 0, Math.PI * 2);
@@ -2152,6 +2174,8 @@
         config: app.config,
         biomes: app.biomes,
         customBiomeSlots: app.customBiomeSlots,
+        roadTypes: app.roadTypes,
+        roadColorHex: app.roadColorHex,
         bridgeOverrides: app.bridgeOverrides,
         zoneRotations: buildZoneRotationsMap(),
         seed: app.seed,
@@ -2499,15 +2523,35 @@
       <div class="section">
         <div class="section-title">Дороги</div>
         ${checkHtml("Включить дороги по точкам", "enableRoads", "enableRoads", roadsOn)}
+        <div class="field">
+          <div class="field-label"><span>Цвет дороги (превью)</span><code>roadColorHex</code></div>
+          <div class="color-hex-row">
+            <input type="color" id="roadColorPick" value="${esc(app.roadColorHex || "#74563a")}" />
+            <input type="text" id="roadColorHexInp" value="${esc(app.roadColorHex || "#74563a")}" placeholder="#74563a" />
+            <button class="btn btn-xs" id="btnResetRoadColor" type="button" title="Сбросить цвет на стандартный">↺</button>
+          </div>
+        </div>
         ${roadsOn ? `
           ${sliderHtml("Ширина дороги", "roadWidth", "roadWidth", c.roadWidth, 1, 10, 0.2)}
           ${sliderHtml("Амплитуда изгиба дороги", "roadWarpAmplitude", "roadWarpAmplitude", c.roadWarpAmplitude, 0, 60, 1)}
           ${sliderHtml("Частота изгиба дороги", "roadWarpFrequency", "roadWarpFrequency", c.roadWarpFrequency, 0.002, 0.06, 0.001)}
         ` : `<p class="hint">Включите для дорог между точками или рисуйте маску дорог ниже (инструменты 🖌 и ═ слева).</p>`}
         <details class="proto-details">
-          <summary>Прототипы SS14 (тайлы дорог)</summary>
-          ${textHtml("Тайл дороги", "roadTile", "roadTile", c.roadTile)}
-          ${textHtml("Тайл края дороги", "roadEdgeTile", "roadEdgeTile", c.roadEdgeTile)}
+          <summary>Прототипы SS14 (тайлы дорог по умолчанию)</summary>
+          <div class="field">
+            <div class="field-label"><span>Тайл дороги</span><code>roadTile</code></div>
+            <div class="tile-input-row">
+              <input type="text" data-tx="roadTile" value="${esc(c.roadTile)}" />
+              <input type="color" class="color-mini" data-tc-tile="${esc(c.roadTile)}" value="${esc(tilePreviewColor(c.roadTile))}" title="Цвет ${esc(c.roadTile)} в режиме «Тайлы SS14»" />
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-label"><span>Тайл края дороги</span><code>roadEdgeTile</code></div>
+            <div class="tile-input-row">
+              <input type="text" data-tx="roadEdgeTile" value="${esc(c.roadEdgeTile)}" />
+              <input type="color" class="color-mini" data-tc-tile="${esc(c.roadEdgeTile)}" value="${esc(tilePreviewColor(c.roadEdgeTile))}" title="Цвет ${esc(c.roadEdgeTile)} в режиме «Тайлы SS14»" />
+            </div>
+          </div>
         </details>
       </div>
 
@@ -2587,6 +2631,43 @@
         c[k] = inp.value;
         setDirty(true);
         scheduleRender(120);
+      });
+    });
+
+    const rcPick = $("roadColorPick");
+    const rcHex = $("roadColorHexInp");
+    const applyRoadDefColor = (hex) => {
+      if (!/^#[0-9a-fA-F]{3,6}$/.test(hex.trim())) return;
+      const v = hex.trim();
+      app.roadColorHex = v;
+      if (c.roadTile) {
+        app.tileColors = app.tileColors || {};
+        app.tileColors[c.roadTile] = v;
+      }
+      if (rcPick) rcPick.value = v;
+      if (rcHex) rcHex.value = v;
+      setDirty(true, "Цвет дороги", "road_col");
+      scheduleRender(40);
+    };
+    if (rcPick) rcPick.addEventListener("input", () => applyRoadDefColor(rcPick.value));
+    if (rcHex) rcHex.addEventListener("input", () => applyRoadDefColor(rcHex.value));
+    if ($("btnResetRoadColor")) {
+      $("btnResetRoadColor").onclick = () => {
+        app.roadColorHex = "#74563a";
+        if (c.roadTile && app.tileColors) delete app.tileColors[c.roadTile];
+        setDirty(true, "Сброс цвета дороги");
+        renderRiversTab();
+        scheduleRender(40);
+      };
+    }
+    host.querySelectorAll("[data-tc-tile]").forEach((inp) => {
+      const tid = inp.dataset.tcTile;
+      if (!tid) return;
+      inp.addEventListener("input", () => {
+        app.tileColors = app.tileColors || {};
+        app.tileColors[tid] = inp.value;
+        setDirty(true, `Цвет тайла ${tid}`, `tcol:${tid}`);
+        scheduleRender(40);
       });
     });
 
@@ -3467,7 +3548,7 @@
     if (!isMapActive(layer) || mc.width === 0) return;
     const dataUrl = mc.toDataURL("image/png");
     try {
-      const res = await apiPost("/api/maps/set", { layer, pngBase64: dataUrl });
+      const res = await apiPost("/api/maps/set", { layer, pngBase64: dataUrl, roadTypes: layer === "road" ? app.roadTypes : undefined });
       app.mapsMeta = res.maps;
       if (!skipHistory) {
         app.dirty = true;
@@ -3484,7 +3565,7 @@
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-        const res = await apiPost("/api/maps/set", { layer, pngBase64: reader.result });
+        const res = await apiPost("/api/maps/set", { layer, pngBase64: reader.result, roadTypes: layer === "road" ? app.roadTypes : undefined });
         app.mapsMeta = res.maps;
         await syncMapCanvasFromServer(layer, res.maps);
         setDirty(true);
@@ -3674,7 +3755,7 @@
     });
 
     ctx.save();
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = layer === "road" ? (app.brush.roadColorHex || "#ffffff") : "#ffffff";
     for (let i = 1; i < pts.length; i++) {
       const a = toPx(pts[i - 1].x, pts[i - 1].y);
       const b = toPx(pts[i].x, pts[i].y);
@@ -3740,13 +3821,19 @@
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
         ctx.fill();
-      } else if (layer === "river" || layer === "road" || isAmbientLayer(layer)) {
-        // Crisp round brush so drawn river/road/ambient masks match the preview circle accurately.
+      } else if (layer === "river" || isAmbientLayer(layer)) {
+        // Crisp round brush so drawn river/ambient masks match the preview circle accurately.
         ctx.fillStyle = app.brush.mode === "erase" ? "#000000" : "#ffffff";
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
         ctx.fill();
         if (isAmbientLayer(layer)) invalidateAmbientTint(ambientIdOf(layer));
+      } else if (layer === "road") {
+        // Paint crisp solid road type RGB color (or #000000 erase, #ffffff for legacy default road).
+        ctx.fillStyle = app.brush.mode === "erase" ? "#000000" : (app.brush.roadColorHex || "#ffffff");
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+        ctx.fill();
       } else if (layer === "height") {
         const alpha = Math.max(0.03, Math.min(1, app.brush.strength));
         if (app.brush.mode === "flatten") {
@@ -3830,8 +3917,10 @@
     const d = img.data;
     const rad = Math.max(1, Math.min(8, Math.round(radius)));
 
-    if (layer === "biome") {
+    if (layer === "biome" || layer === "road") {
       // Majority-vote mode filter: removes sharp/jagged stair-steps without inventing muddled colors.
+      // For road masks, treat black pixels (#000000) as empty.
+      const isRoadLayer = layer === "road";
       const copy = new Uint8ClampedArray(d);
       const r2 = rad * rad;
       const br2 = maskCenter ? maskCenter.r * maskCenter.r : 0;
@@ -3854,6 +3943,7 @@
               if (dx * dx + dy * dy > r2) continue;
               const o = (ny * rw + nx) * 4;
               if (copy[o + 3] < 32) continue;
+              if (isRoadLayer && Math.max(copy[o], copy[o + 1], copy[o + 2]) < 24) continue;
               const key = (copy[o] << 16) | (copy[o + 1] << 8) | copy[o + 2];
               const c = (counts.get(key) || 0) + 1;
               counts.set(key, c);
@@ -3861,7 +3951,8 @@
             }
           }
           const idx = (ly * rw + lx) * 4;
-          if (bestKey >= 0 && copy[idx + 3] >= 32) {
+          const srcPresent = isRoadLayer ? (copy[idx + 3] >= 32 && Math.max(copy[idx], copy[idx + 1], copy[idx + 2]) >= 24) : (copy[idx + 3] >= 32);
+          if (bestKey >= 0 && srcPresent) {
             d[idx] = (bestKey >> 16) & 255;
             d[idx + 1] = (bestKey >> 8) & 255;
             d[idx + 2] = bestKey & 255;
@@ -4037,6 +4128,7 @@
       </div>`;
     }
     if (layer === "road") {
+      const rts = app.roadTypes || [];
       return `
       <div class="section">
         <div class="section-title">Маска дорог (кисть / PNG)</div>
@@ -4050,6 +4142,47 @@
           <button class="btn btn-xs ${app.tool === "brush" && b.layer === "road" && b.mode === "smooth" ? "btn-active" : ""}" data-bm="road:smooth">≈ Кисть</button>
           <button class="btn btn-xs ${app.tool === "curve" && app.curve.layer === "road" ? "btn-active" : ""}" data-curve-start="road">═ Кривая</button>
         </div>
+        <div class="field-label" style="margin-top:6px"><span>Палитра типов дорог</span><code>клик = кисть</code></div>
+        <div class="palette-grid">
+          <button class="pal-btn ${app.tool === "brush" && b.layer === "road" && b.mode === "erase" ? "active" : ""}" data-rpal="erase">
+            <span class="swatch" style="background:repeating-linear-gradient(45deg,#333 0 4px,#555 4px 8px)"></span>Ластик
+          </button>
+          <button class="pal-btn ${app.tool === "brush" && b.layer === "road" && b.mode === "paint" && !b.roadTypeId ? "active" : ""}" data-rpal="default" title="По умолчанию (${esc(c.roadTile)})">
+            <span class="swatch" style="background:${esc(app.roadColorHex || "#74563a")}"></span>По умолч.
+          </button>
+          ${rts.map((rt) => `
+            <button class="pal-btn ${app.tool === "brush" && b.layer === "road" && b.mode === "paint" && b.roadTypeId === rt.id ? "active" : ""}" data-rpal="${esc(rt.id)}" title="${esc(rt.tile)}${rt.edgeTile ? ` / ${esc(rt.edgeTile)}` : ""}">
+              <span class="swatch" style="background:${esc(rt.colorHex || "#8c6239")}"></span>${esc(rt.name || rt.id)}
+            </button>
+          `).join("")}
+        </div>
+        <details class="proto-details" style="margin-top:8px">
+          <summary>Настройка типов дорог (${rts.length})</summary>
+          <div style="margin-top:6px">
+            ${rts.map((rt, ri) => `
+              <div class="feature-card" data-rti="${ri}" style="padding:6px;margin-bottom:6px;border-left:3px solid ${esc(rt.colorHex || "#8c6239")}">
+                <div style="display:grid;grid-template-columns:24px 1fr 24px;gap:5px;align-items:center;margin-bottom:5px">
+                  <input type="color" class="color-mini" data-rtk="colorHex" value="${esc(rt.colorHex || "#8c6239")}" title="Цвет типа дороги и кисти" />
+                  <input type="text" data-rtk="name" value="${esc(rt.name || "")}" placeholder="Название (напр. Каменная)" />
+                  <button class="btn btn-xs btn-danger" data-rt-del="${ri}" type="button" title="Удалить тип дороги">✕</button>
+                </div>
+                <div class="field-row" style="margin-bottom:4px">
+                  <input type="text" data-rtk="tile" value="${esc(rt.tile || "")}" placeholder="Центр. тайл" title="Тайл центра дороги" />
+                  <input type="text" data-rtk="edgeTile" value="${esc(rt.edgeTile || "")}" placeholder="Край (пусто=сплошн.)" title="Тайл края (оставьте пустым для сплошной дороги)" />
+                </div>
+                <div class="field-label" style="margin:0">
+                  <span>Мосты через воду:</span>
+                  <select class="select" data-rtk="bridgeKind" style="padding:2px 6px">
+                    <option value="Auto" ${rt.bridgeKind === "Auto" ? "selected" : ""}>Авто</option>
+                    <option value="Wood" ${rt.bridgeKind === "Wood" ? "selected" : ""}>Деревянный</option>
+                    <option value="Stone" ${rt.bridgeKind === "Stone" ? "selected" : ""}>Каменный</option>
+                  </select>
+                </div>
+              </div>
+            `).join("")}
+            <button class="btn btn-xs btn-primary" id="btnAddRoadType" type="button" style="width:100%">+ Добавить тип дороги</button>
+          </div>
+        </details>
         ${sliderHtml("Порог дороги", "roadMaskThreshold", "roadMaskThreshold", c.roadMaskThreshold ?? 0.5, 0.05, 0.95, 0.02)}
       </div>`;
     }
@@ -4075,6 +4208,71 @@
         if (v === "erase") activateBrush("biome", "erase");
         else activateBrush("biome", "biome", { biomeHex: v });
       };
+    });
+    host.querySelectorAll("[data-rpal]").forEach((btn) => {
+      btn.onclick = () => {
+        const v = btn.dataset.rpal;
+        if (v === "erase") activateBrush("road", "erase");
+        else if (v === "default") activateBrush("road", "paint", { roadTypeId: "", roadColorHex: "#ffffff" });
+        else {
+          const rt = (app.roadTypes || []).find((x) => x.id === v);
+          if (rt) activateBrush("road", "paint", { roadTypeId: rt.id, roadColorHex: rt.colorHex || "#8c6239" });
+        }
+      };
+    });
+    if ($("btnAddRoadType")) {
+      $("btnAddRoadType").onclick = () => {
+        app.roadTypes = app.roadTypes || [];
+        const used = new Set(app.roadTypes.map((r) => r.byteId));
+        let nextByte = 1;
+        while (used.has(nextByte) && nextByte < 254) nextByte++;
+        const palette = ["#8c6239", "#7c8ba1", "#b07c48", "#c9975b", "#5c7a5f", "#a66363"];
+        const hex = palette[app.roadTypes.length % palette.length];
+        const id = `road_${nextByte}_${Date.now().toString(36).slice(-3)}`;
+        app.roadTypes.push({
+          id, byteId: nextByte,
+          name: `Дорога #${app.roadTypes.length + 1}`,
+          tile: "FloorDirt", edgeTile: "",
+          colorHex: hex, bridgeKind: "Auto"
+        });
+        setDirty(true, "Добавлен тип дороги");
+        renderRiversTab();
+        renderBrushPanel();
+      };
+    }
+    host.querySelectorAll("[data-rt-del]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.rtDel);
+        const removed = app.roadTypes?.[idx];
+        if (!removed) return;
+        app.roadTypes.splice(idx, 1);
+        if (app.brush.roadTypeId === removed.id) {
+          app.brush.roadTypeId = "";
+          app.brush.roadColorHex = "#ffffff";
+        }
+        setDirty(true, "Удалён тип дороги");
+        renderRiversTab();
+        renderBrushPanel();
+        scheduleRender(40);
+      };
+    });
+    host.querySelectorAll("[data-rti]").forEach((card) => {
+      const rt = app.roadTypes?.[Number(card.dataset.rti)];
+      if (!rt) return;
+      const colInp = card.querySelector('[data-rtk="colorHex"]');
+      if (colInp) {
+        colInp.addEventListener("input", () => {
+          rt.colorHex = colInp.value;
+          card.style.borderLeftColor = colInp.value;
+          if (app.brush.roadTypeId === rt.id) app.brush.roadColorHex = colInp.value;
+          setDirty(true, `Цвет дороги ${rt.name || rt.id}`, `rtcol:${rt.id}`);
+          scheduleRender(50);
+        });
+      }
+      makeBinding(card, '[data-rtk="name"]', rt, "name");
+      makeBinding(card, '[data-rtk="tile"]', rt, "tile");
+      makeBinding(card, '[data-rtk="edgeTile"]', rt, "edgeTile");
+      makeBinding(card, '[data-rtk="bridgeKind"]', rt, "bridgeKind");
     });
     bindSliderPair(host, "continentMaskThreshold", c, "continentMaskThreshold", { isInt: false });
     bindSliderPair(host, "continentMaskEdgeWarp", c, "continentMaskEdgeWarp", { isInt: false });
@@ -4181,6 +4379,16 @@
         <button class="btn btn-xs ${b.mode === "erase" ? "btn-active" : ""}" data-bm="${esc(b.layer)}:erase">✕ Ластик</button>
         <button class="btn btn-xs ${b.mode === "smooth" ? "btn-active" : ""}" data-bm="${esc(b.layer)}:smooth">≈ Сглад.</button>
       </div>
+      ${b.layer === "road" && (app.roadTypes || []).length > 0 ? `
+        <div class="preset-row" style="margin-bottom:6px">
+          <button class="btn btn-xs ${b.mode === "paint" && !b.roadTypeId ? "btn-active" : ""}" data-rpal="default" title="По умолчанию"><span class="swatch" style="background:${esc(app.roadColorHex || "#74563a")}"></span></button>
+          ${(app.roadTypes || []).map((rt) => `
+            <button class="btn btn-xs ${b.mode === "paint" && b.roadTypeId === rt.id ? "btn-active" : ""}" data-rpal="${esc(rt.id)}" title="${esc(rt.name || rt.id)} (${esc(rt.tile)})" style="display:inline-flex;align-items:center;gap:4px">
+              <span class="swatch" style="background:${esc(rt.colorHex || "#8c6239")}"></span>${esc(rt.name || rt.id)}
+            </button>
+          `).join("")}
+        </div>
+      ` : ""}
       ${sliderHtml("Размер", "px", "brSize", b.size, 1, 110, 1)}
       ${sliderHtml("Сила", "str", "brStr", b.strength, 0.05, 1, 0.05)}
       ${b.mode === "smooth" ? sliderHtml("Радиус сгл.", "px", "brSmRad", b.smoothRadius, 1, 8, 1) : ""}
@@ -4199,6 +4407,16 @@
         const val = btn.dataset.bm;
         const idx = val.lastIndexOf(":");
         activateBrush(val.slice(0, idx), val.slice(idx + 1));
+      };
+    });
+    panel.querySelectorAll("[data-rpal]").forEach((btn) => {
+      btn.onclick = () => {
+        const v = btn.dataset.rpal;
+        if (v === "default") activateBrush("road", "paint", { roadTypeId: "", roadColorHex: "#ffffff" });
+        else {
+          const rt = (app.roadTypes || []).find((x) => x.id === v);
+          if (rt) activateBrush("road", "paint", { roadTypeId: rt.id, roadColorHex: rt.colorHex || "#8c6239" });
+        }
       };
     });
     bindSliderPair(panel, "brSize", b, "size", { isInt: true, onChange: () => drawViewport() });

@@ -23,6 +23,18 @@ public readonly record struct MedievalRoadSegment(
     Box2 Bounds,
     MedievalBridgeKind BridgeKind = MedievalBridgeKind.Wood);
 
+public sealed record MedievalRoadTypeData(
+    string Id,
+    byte ByteId,
+    string Name,
+    string Tile,
+    string EdgeTile = "",
+    string ColorHex = "#8c6239",
+    byte R = 140,
+    byte G = 98,
+    byte B = 57,
+    string BridgeKind = "Auto");
+
 public sealed record MedievalBridgeOverrideData(
     string Id,
     float AnchorX,
