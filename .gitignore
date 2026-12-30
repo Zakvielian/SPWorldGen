@@ -55,3 +55,7 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+# SPWorldGen local backups & atomic temp files
+backups/
+*.spwg.tmp
