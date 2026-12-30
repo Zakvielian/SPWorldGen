@@ -48,6 +48,10 @@ public sealed class RenderRequestDto
     public List<RiverAnchorInputDto> RiverAnchors { get; set; } = new();
     public List<FixedPoiDto>? FixedPois { get; set; }
     public List<PoiPresetDto>? PoiPresets { get; set; }
+    public Dictionary<string, string>? TileColors { get; set; }
+    public List<CustomBiomeSlotDto>? CustomBiomeSlots { get; set; }
+    public List<BridgeOverrideDto>? BridgeOverrides { get; set; }
+    public Dictionary<string, float>? ZoneRotations { get; set; }
 }
 
 public sealed class OverlaysRequestDto
@@ -59,6 +63,9 @@ public sealed class OverlaysRequestDto
     public List<StaticBoxInputDto> StaticBoxes { get; set; } = new();
     public List<RiverAnchorInputDto> RiverAnchors { get; set; } = new();
     public List<PoiPresetDto>? PoiPresets { get; set; }
+    public List<CustomBiomeSlotDto>? CustomBiomeSlots { get; set; }
+    public List<BridgeOverrideDto>? BridgeOverrides { get; set; }
+    public Dictionary<string, float>? ZoneRotations { get; set; }
 }
 
 public sealed class InspectRequestDto
@@ -71,6 +78,9 @@ public sealed class InspectRequestDto
     public List<StaticBoxInputDto> StaticBoxes { get; set; } = new();
     public List<RiverAnchorInputDto> RiverAnchors { get; set; } = new();
     public List<PoiPresetDto>? PoiPresets { get; set; }
+    public List<CustomBiomeSlotDto>? CustomBiomeSlots { get; set; }
+    public List<BridgeOverrideDto>? BridgeOverrides { get; set; }
+    public Dictionary<string, float>? ZoneRotations { get; set; }
 }
 
 public sealed class FeaturePointDto
@@ -142,8 +152,12 @@ public sealed class WorldRenderService
         int seed,
         List<StaticBoxInputDto> staticBoxes,
         List<RiverAnchorInputDto> riverAnchors,
-        List<PoiPresetDto>? poiPresets)
+        List<PoiPresetDto>? poiPresets,
+        List<CustomBiomeSlotDto>? customSlots = null,
+        List<BridgeOverrideDto>? bridgeOverrides = null,
+        Dictionary<string, float>? zoneRotations = null)
     {
+        YamlWorldStore.SyncCustomBiomePalette(customSlots);
         var imageMaps = _mapStore.BuildSnapshot();
         var keyObj = new
         {
@@ -153,6 +167,9 @@ public sealed class WorldRenderService
             staticBoxes,
             riverAnchors,
             poiPresets,
+            customSlots,
+            bridgeOverrides,
+            zoneRotations,
             mapsVersion = imageMaps?.VersionTag ?? ""
         };
         var keyJson = JsonSerializer.Serialize(keyObj, _jsonOpts);
@@ -163,10 +180,10 @@ public sealed class WorldRenderService
             return (_cachedGen, _cachedVersion, _cachedGenMs, _cachedStaticZones);
 
         var sw = Stopwatch.StartNew();
-        var cfgProto = YamlWorldStore.ToConfigPrototype(config);
-        var biomeMap = YamlWorldStore.ToBiomePrototypeMap(config, biomes);
+        var cfgProto = YamlWorldStore.ToConfigPrototype(config, customSlots);
+        var biomeMap = YamlWorldStore.ToBiomePrototypeMap(config, biomes, customSlots);
         var gen = new MedievalWorldGenerator(cfgProto, seed, Vector2.Zero, biomeMap, imageMaps: imageMaps);
-        var zones = ApplyWorldExtras(gen, cfgProto, config, staticBoxes, riverAnchors, poiPresets);
+        var zones = ApplyWorldExtras(gen, cfgProto, config, staticBoxes, riverAnchors, poiPresets, bridgeOverrides, zoneRotations);
 
         sw.Stop();
         _cachedVersion = version;
@@ -176,21 +193,64 @@ public sealed class WorldRenderService
         return (gen, version, _cachedGenMs, zones);
     }
 
+    private static float LookupZoneRotation(Dictionary<string, float>? map, string? id, string? name, string prefix, int index)
+    {
+        if (map == null || map.Count == 0)
+            return 0f;
+        if (!string.IsNullOrWhiteSpace(id) && map.TryGetValue(id.Trim(), out var rById))
+            return rById;
+        if (!string.IsNullOrWhiteSpace(name) && map.TryGetValue($"{prefix}:{name.Trim()}", out var rByName))
+            return rByName;
+        if (map.TryGetValue($"{prefix}:{index}", out var rByIdx))
+            return rByIdx;
+        return 0f;
+    }
+
     private static List<MedievalWorldGenZone> ApplyWorldExtras(
         MedievalWorldGenerator gen,
         MedievalWorldGenConfigPrototype cfgProto,
         WorldGenConfigDto config,
         List<StaticBoxInputDto>? staticBoxes,
         List<RiverAnchorInputDto>? riverAnchors,
-        List<PoiPresetDto>? poiPresets)
+        List<PoiPresetDto>? poiPresets,
+        List<BridgeOverrideDto>? bridgeOverrides = null,
+        Dictionary<string, float>? zoneRotations = null)
     {
         var runtimeZones = new List<MedievalWorldGenZone>();
         var runtimeExclusions = new List<MedievalWorldGenZone>();
         var hubs = new List<Vector2>();
 
-        // Auto-padding around YAML static zones (the zones themselves are loaded in MedievalWorldGenerator ctor).
-        foreach (var sz in config.StaticZones)
+        gen.SetEditorZoneRotations(zoneRotations);
+
+        if (bridgeOverrides != null && bridgeOverrides.Count > 0)
         {
+            var ovList = new List<MedievalBridgeOverrideData>(bridgeOverrides.Count);
+            foreach (var bo in bridgeOverrides)
+            {
+                if (bo == null || string.IsNullOrWhiteSpace(bo.Id))
+                    continue;
+                ovList.Add(new MedievalBridgeOverrideData(
+                    bo.Id.Trim(),
+                    bo.X,
+                    bo.Y,
+                    bo.Disabled,
+                    string.IsNullOrWhiteSpace(bo.Kind) ? "Auto" : bo.Kind.Trim(),
+                    string.IsNullOrWhiteSpace(bo.Orientation) ? "Auto" : bo.Orientation.Trim(),
+                    bo.WidthTiles,
+                    bo.ArchOffsetTiles,
+                    bo.RotationDegrees));
+            }
+            gen.SetBridgeOverrides(ovList);
+        }
+        else
+        {
+            gen.SetBridgeOverrides(null);
+        }
+
+        // Auto-padding around YAML static zones (the zones themselves are loaded in MedievalWorldGenerator ctor).
+        for (var i = 0; i < config.StaticZones.Count; i++)
+        {
+            var sz = config.StaticZones[i];
             var minX = MathF.Min(sz.MinX, sz.MaxX);
             var maxX = MathF.Max(sz.MinX, sz.MaxX);
             var minY = MathF.Min(sz.MinY, sz.MaxY);
@@ -198,7 +258,8 @@ public sealed class WorldRenderService
             if (maxX - minX < 1f || maxY - minY < 1f)
                 continue;
             var isEllipse = string.Equals(sz.Shape, "Ellipse", StringComparison.OrdinalIgnoreCase);
-            var zone = new MedievalWorldGenZone(new Box2(minX, minY, maxX, maxY), isEllipse, sz.Name ?? string.Empty);
+            var rot = LookupZoneRotation(zoneRotations, sz.Id, sz.Name, "zone", i);
+            var zone = new MedievalWorldGenZone(new Box2(minX, minY, maxX, maxY), isEllipse, sz.Name ?? string.Empty, rot);
             runtimeExclusions.Add(zone.Expanded(cfgProto.RiverStaticChunkPadding));
         }
 
@@ -283,6 +344,10 @@ public sealed class WorldRenderService
             }
             gen.RebuildRiverNetwork(nodes);
         }
+        else if (zoneRotations != null && zoneRotations.Values.Any(v => MathF.Abs(v) > 0.05f))
+        {
+            gen.RebuildRiverNetwork(Array.Empty<MedievalRiverNodeData>());
+        }
 
         // Always rebuild road network, coverage zones, painted ambient placements & spawn curves after zones/rivers update.
         gen.RebuildRoadNetwork(hubs);
@@ -307,7 +372,8 @@ public sealed class WorldRenderService
         lock (_lock)
         {
             var (gen, version, genMs, _) = GetOrBuildGenerator(
-                req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets);
+                req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets,
+                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations);
 
             var sw = Stopwatch.StartNew();
             var tMinX = (int)MathF.Floor(minX);
@@ -324,7 +390,7 @@ public sealed class WorldRenderService
                            (req.ForceExact || MathF.Max(tilesPerPxX, tilesPerPxY) <= 1.35f);
 
             var rgba = new byte[outW * outH * 4];
-            var biomeCounts = new int[32];
+            var biomeCounts = new int[256];
             var totalSamples = 0;
             var mode = (req.ViewMode ?? "biomes").Trim().ToLowerInvariant();
             var features = new List<FeaturePointDto>();
@@ -334,6 +400,8 @@ public sealed class WorldRenderService
             if (useExact)
             {
                 var plan = gen.GenerateRegionPlan(new Vector2i(tMinX, tMinY), spanX, spanY);
+                var biomeColorLut = BuildBiomeColorLookup(req.Config, req.Biomes, req.CustomBiomeSlots);
+                var tileColorLut = BuildTileColorLookup(req.TileColors);
                 var samples = plan.Samples;
                 for (var py = 0; py < outH; py++)
                 {
@@ -347,7 +415,7 @@ public sealed class WorldRenderService
                         var wx = minX + (px + 0.5f) * tilesPerPxX;
                         var tx = Math.Clamp((int)MathF.Floor(wx) - tMinX, 0, spanX - 1);
                         ref readonly var s = ref samples[rowBase + tx];
-                        var (r, g, b) = SampleToRgb(in s, mode, gen.IslandRadius, gen.MaxOuterWaterBand);
+                        var (r, g, b) = SampleToRgb(in s, mode, gen.IslandRadius, gen.MaxOuterWaterBand, biomeColorLut, tileColorLut);
                         var idx = outRow + px * 4;
                         rgba[idx] = r;
                         rgba[idx + 1] = g;
@@ -355,7 +423,7 @@ public sealed class WorldRenderService
                         rgba[idx + 3] = 255;
 
                         var bi = (int)s.Biome;
-                        if ((uint)bi < 32u)
+                        if ((uint)bi < 256u)
                         {
                             biomeCounts[bi]++;
                             totalSamples++;
@@ -391,10 +459,12 @@ public sealed class WorldRenderService
             else
             {
                 // Overview mode: sample 1 value per output pixel in parallel (SampleTile is pure read-only).
+                var biomeColorLut = BuildBiomeColorLookup(req.Config, req.Biomes, req.CustomBiomeSlots);
+                var tileColorLut = BuildTileColorLookup(req.TileColors);
                 var perRowCounts = new int[outH][];
                 Parallel.For(0, outH, py =>
                 {
-                    var localCounts = new int[32];
+                    var localCounts = new int[256];
                     var wy = maxY - (py + 0.5f) * tilesPerPxY;
                     var ty = (int)MathF.Floor(wy);
                     var outRow = py * outW * 4;
@@ -403,7 +473,7 @@ public sealed class WorldRenderService
                         var wx = minX + (px + 0.5f) * tilesPerPxX;
                         var tx = (int)MathF.Floor(wx);
                         var s = gen.SampleTile(new Vector2i(tx, ty));
-                        var (r, g, b) = SampleToRgb(in s, mode, gen.IslandRadius, gen.MaxOuterWaterBand);
+                        var (r, g, b) = SampleToRgb(in s, mode, gen.IslandRadius, gen.MaxOuterWaterBand, biomeColorLut, tileColorLut);
                         var idx = outRow + px * 4;
                         rgba[idx] = r;
                         rgba[idx + 1] = g;
@@ -411,7 +481,7 @@ public sealed class WorldRenderService
                         rgba[idx + 3] = 255;
 
                         var bi = (int)s.Biome;
-                        if ((uint)bi < 32u)
+                        if ((uint)bi < 256u)
                             localCounts[bi]++;
                     }
                     perRowCounts[py] = localCounts;
@@ -420,7 +490,7 @@ public sealed class WorldRenderService
                 for (var py = 0; py < outH; py++)
                 {
                     var lc = perRowCounts[py];
-                    for (var bi = 0; bi < 32; bi++)
+                    for (var bi = 0; bi < 256; bi++)
                     {
                         var c = lc[bi];
                         if (c > 0)
@@ -442,6 +512,15 @@ public sealed class WorldRenderService
                     var cnt = biomeCounts[(int)val];
                     if (cnt > 0)
                         biomePct[val.ToString()] = MathF.Round(cnt * 100f / totalSamples, 1);
+                }
+                if (req.CustomBiomeSlots != null)
+                {
+                    foreach (var cs in req.CustomBiomeSlots)
+                    {
+                        var cnt = biomeCounts[cs.ByteId];
+                        if (cnt > 0 && !string.IsNullOrWhiteSpace(cs.Id))
+                            biomePct[cs.Id] = MathF.Round(cnt * 100f / totalSamples, 1);
+                    }
                 }
             }
 
@@ -477,7 +556,8 @@ public sealed class WorldRenderService
         lock (_lock)
         {
             var (gen, version, genMs, staticBoxes) = GetOrBuildGenerator(
-                req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets);
+                req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets,
+                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations);
 
             if (!string.IsNullOrEmpty(req.KnownGenVersion) &&
                 string.Equals(req.KnownGenVersion, version, StringComparison.Ordinal))
@@ -510,7 +590,12 @@ public sealed class WorldRenderService
                     ax = br.EntryA.X,
                     ay = br.EntryA.Y,
                     bx = br.EntryB.X,
-                    by = br.EntryB.Y
+                    by = br.EntryB.Y,
+                    rotationDeg = MathF.Round(br.RotationDegrees, 2),
+                    widthTiles = br.WidthTiles > 0 ? br.WidthTiles : (br.IsHorizontal ? (br.MaxTileY - br.MinTileY + 1) : (br.MaxTileX - br.MinTileX + 1)),
+                    overrideId = br.OverrideId ?? string.Empty,
+                    origX = br.OrigCenterX != 0f || br.OrigCenterY != 0f ? br.OrigCenterX : br.Center.X,
+                    origY = br.OrigCenterX != 0f || br.OrigCenterY != 0f ? br.OrigCenterY : br.Center.Y
                 });
             }
 
@@ -526,6 +611,7 @@ public sealed class WorldRenderService
                     maxX = MathF.Max(ez.MinX, ez.MaxX),
                     maxY = MathF.Max(ez.MinY, ez.MaxY),
                     isEllipse = string.Equals(ez.Shape, "Ellipse", StringComparison.OrdinalIgnoreCase),
+                    rotationDeg = LookupZoneRotation(req.ZoneRotations, ez.Id, ez.Name, "excl", i),
                     kind = "manual",
                     index = i
                 });
@@ -542,6 +628,7 @@ public sealed class WorldRenderService
                     maxX = ex.Bounds.Right,
                     maxY = ex.Bounds.Top,
                     isEllipse = ex.IsEllipse,
+                    rotationDeg = MathF.Round(ex.RotationDegrees, 2),
                     kind = "padding",
                     index = -1
                 });
@@ -563,6 +650,7 @@ public sealed class WorldRenderService
                     maxX = MathF.Max(sz.MinX, sz.MaxX),
                     maxY = MathF.Max(sz.MinY, sz.MaxY),
                     isEllipse = string.Equals(sz.Shape, "Ellipse", StringComparison.OrdinalIgnoreCase),
+                    rotationDeg = LookupZoneRotation(req.ZoneRotations, sz.Id, sz.Name, "zone", i),
                     registerHub = sz.RegisterHub,
                     source = "config",
                     index = i
@@ -618,6 +706,7 @@ public sealed class WorldRenderService
                 minY = cp.Zone.MinY,
                 maxX = cp.Zone.MaxX,
                 maxY = cp.Zone.MaxY,
+                rotationDeg = LookupZoneRotation(req.ZoneRotations, cp.Zone.Id, cp.Zone.Name, "cov", i),
                 avoidWater = cp.Zone.AvoidWater,
                 index = i,
                 emitters = cp.Points.Select(p => new[] { p.X + 0.5f, p.Y + 0.5f }).ToList()
@@ -690,7 +779,8 @@ public sealed class WorldRenderService
         lock (_lock)
         {
             var (gen, version, _, staticBoxes) = GetOrBuildGenerator(
-                req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets);
+                req.Config, req.Biomes, req.Seed, req.StaticBoxes, req.RiverAnchors, req.PoiPresets,
+                req.CustomBiomeSlots, req.BridgeOverrides, req.ZoneRotations);
 
             var chunkX = FloorDiv(req.TileX, 16);
             var chunkY = FloorDiv(req.TileY, 16);
@@ -1024,16 +1114,116 @@ public sealed class WorldRenderService
 
     #region Palettes
 
+    public static readonly Dictionary<string, string> DefaultTileColors = new(StringComparer.Ordinal)
+    {
+        ["Space"] = "#0a0e16",
+        ["InvisibleFloorSpace"] = "#7a9aae",
+        ["FloorSnow"] = "#e8f0f8",
+        ["FloorIce"] = "#9ecee8",
+        ["FloorPlanetGrass"] = "#608a42",
+        ["MedievalFloorPlanetGrass1"] = "#6a9448",
+        ["MedievalFloorPlanetGrass2"] = "#447036",
+        ["FloorGrassDark"] = "#3a5234",
+        ["FloorPlanetGrassAutumn"] = "#987634",
+        ["MedievalFloorPlanetGrass1Autumn"] = "#a6823c",
+        ["FloorPlanetDirt"] = "#74583a",
+        ["FloorDirt"] = "#5e442c",
+        ["MedievalFloorStone1"] = "#808288",
+        ["MedievalFloorStone2"] = "#686a72",
+        ["MedievalFloorSandStone1"] = "#b28054",
+        ["FloorDesert"] = "#d6ba7e",
+        ["FloorDesert2"] = "#e2c68a",
+        ["FloorDesert3"] = "#caae72",
+        ["FloorSandDesert"] = "#d0b270",
+        ["FloorCave"] = "#6a6664",
+        ["FloorWoodLarge"] = "#7e4e2a"
+    };
+
+    private static bool TryParseHexRgb(string? hex, out (byte R, byte G, byte B) rgb)
+    {
+        rgb = default;
+        if (string.IsNullOrWhiteSpace(hex))
+            return false;
+        var h = hex.Trim().TrimStart('#');
+        if (h.Length == 3)
+            h = $"{h[0]}{h[0]}{h[1]}{h[1]}{h[2]}{h[2]}";
+        if (h.Length != 6)
+            return false;
+        if (!byte.TryParse(h.AsSpan(0, 2), System.Globalization.NumberStyles.HexNumber, null, out var r) ||
+            !byte.TryParse(h.AsSpan(2, 2), System.Globalization.NumberStyles.HexNumber, null, out var g) ||
+            !byte.TryParse(h.AsSpan(4, 2), System.Globalization.NumberStyles.HexNumber, null, out var b))
+            return false;
+        rgb = (r, g, b);
+        return true;
+    }
+
+    private static (byte R, byte G, byte B)?[] BuildBiomeColorLookup(
+        WorldGenConfigDto config,
+        List<BiomeDto> biomes,
+        List<CustomBiomeSlotDto>? customSlots)
+    {
+        var lut = new (byte R, byte G, byte B)?[256];
+        var byId = new Dictionary<string, BiomeDto>(StringComparer.Ordinal);
+        foreach (var b in biomes)
+        {
+            if (!string.IsNullOrWhiteSpace(b.Id))
+                byId[b.Id] = b;
+        }
+
+        if (customSlots != null)
+        {
+            foreach (var cs in customSlots)
+            {
+                if (cs.ByteId >= 16 && cs.ByteId < byte.MaxValue && TryParseHexRgb(cs.Hex, out var crgb))
+                    lut[cs.ByteId] = crgb;
+            }
+        }
+
+        foreach (var (enumName, protoId) in config.Biomes)
+        {
+            if (!YamlWorldStore.TryResolveBiomeEnum(enumName, customSlots, out var eb))
+                continue;
+            var bi = (int)eb;
+            if ((uint)bi >= 256u)
+                continue;
+            if (byId.TryGetValue(protoId, out var dto) && TryParseHexRgb(dto.ColorHex, out var rgb))
+                lut[bi] = rgb;
+        }
+
+        return lut;
+    }
+
+    private static Dictionary<string, (byte R, byte G, byte B)> BuildTileColorLookup(Dictionary<string, string>? overrides)
+    {
+        var map = new Dictionary<string, (byte R, byte G, byte B)>(DefaultTileColors.Count + (overrides?.Count ?? 0), StringComparer.Ordinal);
+        foreach (var (k, v) in DefaultTileColors)
+        {
+            if (TryParseHexRgb(v, out var rgb))
+                map[k] = rgb;
+        }
+        if (overrides != null)
+        {
+            foreach (var (k, v) in overrides)
+            {
+                if (!string.IsNullOrWhiteSpace(k) && TryParseHexRgb(v, out var rgb))
+                    map[k.Trim()] = rgb;
+            }
+        }
+        return map;
+    }
+
     private static (byte R, byte G, byte B) SampleToRgb(
         in MedievalWorldGenTerrainSample s,
         string mode,
         float islandRadius,
-        int maxOuterWaterBand)
+        int maxOuterWaterBand,
+        (byte R, byte G, byte B)?[] biomeColorLut,
+        Dictionary<string, (byte R, byte G, byte B)> tileColorLut)
     {
         switch (mode)
         {
             case "tiles":
-                return TileSampleColor(in s);
+                return TileSampleColor(in s, tileColorLut);
 
             case "temperature":
             {
@@ -1097,11 +1287,13 @@ public sealed class WorldRenderService
             }
 
             default: // "biomes"
-                return BiomeSampleColor(in s);
+                return BiomeSampleColor(in s, biomeColorLut);
         }
     }
 
-    private static (byte R, byte G, byte B) BiomeSampleColor(in MedievalWorldGenTerrainSample s)
+    private static (byte R, byte G, byte B) BiomeSampleColor(
+        in MedievalWorldGenTerrainSample s,
+        (byte R, byte G, byte B)?[] biomeColorLut)
     {
         if (s.IsBridge)
             return s.BridgeKind == MedievalBridgeKind.Stone ? ((byte)154, (byte)156, (byte)162) : ((byte)146, (byte)96, (byte)54);
@@ -1121,25 +1313,28 @@ public sealed class WorldRenderService
             return (108, 146, 168);
         }
 
-        var c = s.Biome switch
-        {
-            MedievalWorldGenBiome.DeepOcean => (11, 18, 29),
-            MedievalWorldGenBiome.Beach => (224, 202, 142),
-            MedievalWorldGenBiome.RockyBeach => (124, 122, 126),
-            MedievalWorldGenBiome.River => (58, 152, 192),
-            MedievalWorldGenBiome.Swamp => (66, 88, 62),
-            MedievalWorldGenBiome.Plains => (108, 156, 78),
-            MedievalWorldGenBiome.Forest => (54, 108, 56),
-            MedievalWorldGenBiome.Taiga => (154, 118, 56),
-            MedievalWorldGenBiome.Hills => (126, 104, 72),
-            MedievalWorldGenBiome.Mountain => (134, 136, 142),
-            MedievalWorldGenBiome.Snow => (224, 236, 246),
-            MedievalWorldGenBiome.Tundra => (156, 182, 174),
-            MedievalWorldGenBiome.Savanna => (182, 166, 78),
-            MedievalWorldGenBiome.Desert => (218, 188, 118),
-            MedievalWorldGenBiome.Badlands => (176, 114, 72),
-            _ => (180, 72, 180)
-        };
+        var bi = (int)s.Biome;
+        var c = (uint)bi < 256u && biomeColorLut[bi] is { } custom
+            ? ((int)custom.R, (int)custom.G, (int)custom.B)
+            : s.Biome switch
+            {
+                MedievalWorldGenBiome.DeepOcean => (11, 18, 29),
+                MedievalWorldGenBiome.Beach => (224, 202, 142),
+                MedievalWorldGenBiome.RockyBeach => (124, 122, 126),
+                MedievalWorldGenBiome.River => (58, 152, 192),
+                MedievalWorldGenBiome.Swamp => (66, 88, 62),
+                MedievalWorldGenBiome.Plains => (108, 156, 78),
+                MedievalWorldGenBiome.Forest => (54, 108, 56),
+                MedievalWorldGenBiome.Taiga => (154, 118, 56),
+                MedievalWorldGenBiome.Hills => (126, 104, 72),
+                MedievalWorldGenBiome.Mountain => (134, 136, 142),
+                MedievalWorldGenBiome.Snow => (224, 236, 246),
+                MedievalWorldGenBiome.Tundra => (156, 182, 174),
+                MedievalWorldGenBiome.Savanna => (182, 166, 78),
+                MedievalWorldGenBiome.Desert => (218, 188, 118),
+                MedievalWorldGenBiome.Badlands => (176, 114, 72),
+                _ => (180, 72, 180)
+            };
 
         // Subtle topographic shade so elevation pops visually.
         var shade = 1f + Math.Clamp(s.Elevation * 0.16f, -0.14f, 0.14f);
@@ -1149,33 +1344,13 @@ public sealed class WorldRenderService
             (byte)Math.Clamp(c.Item3 * shade, 0f, 255f));
     }
 
-    private static (byte R, byte G, byte B) TileSampleColor(in MedievalWorldGenTerrainSample s)
+    private static (byte R, byte G, byte B) TileSampleColor(
+        in MedievalWorldGenTerrainSample s,
+        Dictionary<string, (byte R, byte G, byte B)> tileColorLut)
     {
-        var baseColor = s.TileId switch
-        {
-            "Space" => (10, 14, 22),
-            "InvisibleFloorSpace" => (122, 154, 174),
-            "FloorSnow" => (232, 240, 248),
-            "FloorIce" => (158, 206, 232),
-            "FloorPlanetGrass" => (96, 138, 66),
-            "MedievalFloorPlanetGrass1" => (106, 148, 72),
-            "MedievalFloorPlanetGrass2" => (68, 112, 54),
-            "FloorGrassDark" => (58, 82, 52),
-            "FloorPlanetGrassAutumn" => (152, 118, 52),
-            "MedievalFloorPlanetGrass1Autumn" => (166, 130, 60),
-            "FloorPlanetDirt" => (116, 88, 58),
-            "FloorDirt" => (94, 68, 44),
-            "MedievalFloorStone1" => (128, 130, 136),
-            "MedievalFloorStone2" => (104, 106, 114),
-            "MedievalFloorSandStone1" => (178, 128, 84),
-            "FloorDesert" => (214, 186, 126),
-            "FloorDesert2" => (226, 198, 138),
-            "FloorDesert3" => (202, 174, 114),
-            "FloorSandDesert" => (208, 178, 112),
-            "FloorCave" => (106, 102, 100),
-            "FloorWoodLarge" => (126, 78, 42),
-            _ => (156, 156, 156)
-        };
+        var baseColor = tileColorLut.TryGetValue(s.TileId, out var rgb)
+            ? ((int)rgb.R, (int)rgb.G, (int)rgb.B)
+            : (156, 156, 156);
 
         if (s.WaterEntityProto != null)
         {

@@ -8,13 +8,23 @@
     meta: null,
     config: null,
     biomes: [],
+    customBiomeSlots: [],
+    tileColors: {},
+    defaultTileColors: {},
+    bridgeOverrides: [],
     poiPresets: [],
     backups: [],
     seed: 1337,
     dirty: false,
 
     selectedBiomeIdx: 0,
-    tool: "inspect", // "inspect" | "box" | "anchor" | "brush" | "curve"
+    tool: "inspect", // "inspect" | "box" | "anchor" | "brush" | "curve" | "ruler"
+    ruler: {
+      mode: "segment", // "segment" | "polyline"
+      points: [],
+      locked: false,
+      speed: Number(localStorage.getItem("spwg_ruler_speed")) || 3.7
+    },
     curve: {
       layer: "river", // "river" | "road"
       p0: null,
@@ -203,6 +213,9 @@
     return JSON.stringify({
       config: app.config,
       biomes: app.biomes,
+      customBiomeSlots: app.customBiomeSlots,
+      tileColors: app.tileColors,
+      bridgeOverrides: app.bridgeOverrides,
       poiPresets: app.poiPresets,
       seed: app.seed
     });
@@ -295,13 +308,20 @@
     app.config.blockedRoadLinks = app.config.blockedRoadLinks || [];
     app.config.bridgePoints = app.config.bridgePoints || [];
     app.biomes = parsed.biomes || [];
+    app.customBiomeSlots = parsed.customBiomeSlots || [];
+    app.tileColors = parsed.tileColors || {};
+    app.bridgeOverrides = parsed.bridgeOverrides || [];
     app.poiPresets = parsed.poiPresets || [];
-    if (typeof parsed.seed === "number") app.seed = parsed.seed;
+    if (typeof parsed.seed === "number") {
+      app.seed = parsed.seed;
+      if ($("topSeedInput")) $("topSeedInput").value = app.seed;
+    }
     app.selectedBiomeIdx = Math.min(app.selectedBiomeIdx, Math.max(0, app.biomes.length - 1));
     app.history.lastStateSnap = snapJson;
     app.dirty = true;
     $("dirtyBadge").classList.toggle("hidden", false);
     renderAllTabs();
+    updateLegend();
     scheduleRender(15);
   }
 
@@ -379,7 +399,7 @@
     if ($("btnRedo")) $("btnRedo").disabled = !canRedo;
     if ($("btnHistUndo")) $("btnHistUndo").disabled = !canUndo;
     if ($("btnHistRedo")) $("btnHistRedo").disabled = !canRedo;
-    if ($("btnHistory")) $("btnHistory").textContent = `📜 Журнал (${h.entries.length})`;
+    if ($("histCount")) $("histCount").textContent = String(h.entries.length);
 
     const body = $("historyBody");
     if (!body) return;
@@ -512,13 +532,77 @@
     scheduleRender(10);
   }
 
+  function biomeDisplayName(b) {
+    if (!b) return "—";
+    if (b.displayName && b.displayName.trim()) return b.displayName.trim();
+    const stripped = (b.id || "").replace(/^Biome/, "");
+    return BIOME_LABELS[stripped] || b.id || "—";
+  }
+
   function guessBiomeColor(b) {
-    if (!b) return "#666";
+    if (!b) return "#666666";
+    if (b.colorHex && /^#[0-9a-fA-F]{3,6}$/.test(b.colorHex.trim())) return b.colorHex.trim();
     const id = b.id || "";
     const stripped = id.replace(/^Biome/, "");
     if (BIOME_COLORS[stripped]) return BIOME_COLORS[stripped];
     if (b.isWater) return "#2f89b6";
     return "#6c8c62";
+  }
+
+  function findBiomeByEnum(enumName) {
+    const id = app.config?.biomes?.[enumName];
+    if (!id) return null;
+    return app.biomes.find((x) => x.id === id) || null;
+  }
+
+  function biomeColorByEnum(enumName) {
+    const b = findBiomeByEnum(enumName);
+    if (b) return guessBiomeColor(b);
+    return BIOME_COLORS[enumName] || "#666666";
+  }
+
+  function biomeNameByEnum(enumName) {
+    const b = findBiomeByEnum(enumName);
+    if (b && b.displayName && b.displayName.trim()) return b.displayName.trim();
+    return BIOME_LABELS[enumName] || enumName;
+  }
+
+  function tilePreviewColor(tileId) {
+    if (!tileId) return "#9c9c9c";
+    if (app.tileColors && app.tileColors[tileId]) return app.tileColors[tileId];
+    if (app.defaultTileColors && app.defaultTileColors[tileId]) return app.defaultTileColors[tileId];
+    return "#9c9c9c";
+  }
+
+  function getAllBiomeSlotIds() {
+    const base = app.meta?.enumBiomes || [];
+    const custom = (app.customBiomeSlots || []).map((s) => s.id).filter(Boolean);
+    return [...base, ...custom];
+  }
+
+  function findCustomSlot(slotId) {
+    return (app.customBiomeSlots || []).find((s) => s.id === slotId) || null;
+  }
+
+  function getSlotLabel(slotId) {
+    const cs = findCustomSlot(slotId);
+    if (cs) return cs.label || cs.id;
+    return BIOME_LABELS[slotId] || slotId;
+  }
+
+  function getSlotDefaultColor(slotId) {
+    const cs = findCustomSlot(slotId);
+    if (cs && cs.hex) return cs.hex;
+    return BIOME_COLORS[slotId] || "#666666";
+  }
+
+  function formatWalkTime(tiles) {
+    const spd = Math.max(0.1, Number(app.ruler?.speed) || 3.7);
+    const sec = Math.max(0, Math.round(tiles / spd));
+    if (sec < 60) return `${sec} с`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m} мин ${s} с`;
   }
 
   // ---- API ----
@@ -558,16 +642,22 @@
       app.config.blockedRoadLinks = app.config.blockedRoadLinks || [];
       app.config.bridgePoints = app.config.bridgePoints || [];
       ensureAllNodeIds();
+      applyZoneRotationsMap(data.state.zoneRotations || {});
+      app.bridgeOverrides = data.state.bridgeOverrides || [];
       if (app.config.bridgesOnlyOnRoadsOrMarkers === undefined)
         app.config.bridgesOnlyOnRoadsOrMarkers = true;
       app.selectedItem = null;
       app.linkSourceKey = null;
       app.editDrag = null;
       app.biomes = data.state.biomes || [];
+      app.customBiomeSlots = data.state.customBiomeSlots || [];
+      app.tileColors = data.state.tileColors || {};
+      app.defaultTileColors = data.state.defaultTileColors || {};
       app.poiPresets = data.state.poiPresets || [];
       app.backups = data.backups || [];
       app.mapsMeta = data.maps || null;
       if (!reload) app.seed = data.state.defaultSeed || 1337;
+      if ($("topSeedInput")) $("topSeedInput").value = app.seed;
       app.selectedBiomeIdx = Math.min(app.selectedBiomeIdx, Math.max(0, app.biomes.length - 1));
       app.overlayGenVersion = "";
       app.overlays = null;
@@ -595,6 +685,10 @@
       const res = await apiPost("/api/save", {
         config: app.config,
         biomes: app.biomes,
+        customBiomeSlots: app.customBiomeSlots,
+        tileColors: app.tileColors,
+        bridgeOverrides: app.bridgeOverrides,
+        zoneRotations: buildZoneRotationsMap(),
         poiPresets: app.poiPresets,
         saveConfig: true,
         saveBiomes: true,
@@ -649,6 +743,10 @@
     const payload = {
       config: app.config,
       biomes: app.biomes,
+      customBiomeSlots: app.customBiomeSlots,
+      tileColors: app.tileColors,
+      bridgeOverrides: app.bridgeOverrides,
+      zoneRotations: buildZoneRotationsMap(),
       seed: app.seed,
       viewMode: $("viewMode").value,
       minX: bounds.minX,
@@ -728,6 +826,9 @@
       const data = await apiPost("/api/overlays", {
         config: app.config,
         biomes: app.biomes,
+        customBiomeSlots: app.customBiomeSlots,
+        bridgeOverrides: app.bridgeOverrides,
+        zoneRotations: buildZoneRotationsMap(),
         seed: app.seed,
         knownGenVersion: app.overlayGenVersion,
         staticBoxes: app.staticBoxes,
@@ -870,33 +971,44 @@
       ctx.restore();
     }
 
-    // 5) Bridges overlay
+    // 5) Bridges overlay (supports rotated & selectable auto-bridges!)
     if ($("ovBridges").checked && app.overlays?.bridges) {
       ctx.save();
       for (const br of app.overlays.bridges) {
-        const p1 = worldToScreen(br.minX, br.maxY + 1);
-        const p2 = worldToScreen(br.maxX + 1, br.minY);
-        const bw = Math.max(4, p2.x - p1.x);
-        const bh = Math.max(4, p2.y - p1.y);
-        if (p2.x < -10 || p1.x > w + 10 || p2.y < -10 || p1.y > h + 10) continue;
+        const isSel = isBridgeSelected(br);
+        const cx = br.cx !== undefined ? br.cx : (br.minX + br.maxX + 1) * 0.5;
+        const cy = br.cy !== undefined ? br.cy : (br.minY + br.maxY + 1) * 0.5;
+        const sc = worldToScreen(cx, cy);
+        const bw = Math.max(4, (br.maxX - br.minX + 1) * pxPerTile);
+        const bh = Math.max(4, (br.maxY - br.minY + 1) * pxPerTile);
+        const padPx = Math.max(bw, bh) + 20;
+        if (sc.x + padPx < 0 || sc.x - padPx > w || sc.y + padPx < 0 || sc.y - padPx > h) continue;
 
         const isStone = br.kind === "Stone";
-        ctx.fillStyle = isStone ? "rgba(210, 216, 224, 0.25)" : "rgba(218, 146, 74, 0.28)";
-        ctx.strokeStyle = isStone ? "#dfe6ee" : "#f0a64c";
-        ctx.lineWidth = pxPerTile < 2 ? 1.8 : 1.4;
+        const isCustom = !!br.overrideId;
+        const rotRad = -((br.rotationDeg || 0) * Math.PI / 180);
 
         if (pxPerTile < 1.2) {
-          const c = worldToScreen(br.cx, br.cy);
           ctx.beginPath();
-          ctx.arc(c.x, c.y, 4.2, 0, Math.PI * 2);
-          ctx.fillStyle = isStone ? "#dce3eb" : "#f0a64c";
+          ctx.arc(sc.x, sc.y, isSel ? 6.5 : 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = isSel ? "#ffffff" : isStone ? "#dce3eb" : "#f0a64c";
           ctx.fill();
-          ctx.strokeStyle = "#0b1016";
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = isSel ? "#56d4ff" : isCustom ? "#ffd25a" : "#0b1016";
+          ctx.lineWidth = isSel ? 2.2 : 1;
           ctx.stroke();
         } else {
-          ctx.fillRect(p1.x, p1.y, bw, bh);
-          ctx.strokeRect(p1.x, p1.y, bw, bh);
+          ctx.save();
+          ctx.translate(sc.x, sc.y);
+          if (Math.abs(rotRad) > 0.001) ctx.rotate(rotRad);
+          ctx.fillStyle = isSel
+            ? "rgba(86, 212, 255, 0.34)"
+            : isStone ? "rgba(210, 216, 224, 0.25)" : "rgba(218, 146, 74, 0.28)";
+          ctx.strokeStyle = isSel ? "#ffffff" : isCustom ? "#56d4ff" : isStone ? "#dfe6ee" : "#f0a64c";
+          ctx.lineWidth = isSel ? 2.8 : pxPerTile < 2 ? 1.8 : 1.4;
+          if (isCustom && !isSel) ctx.setLineDash([4, 2]);
+          ctx.fillRect(-bw * 0.5, -bh * 0.5, bw, bh);
+          ctx.strokeRect(-bw * 0.5, -bh * 0.5, bw, bh);
+          ctx.restore();
         }
       }
       ctx.restore();
@@ -956,15 +1068,15 @@
       ctx.restore();
     }
 
-    // 7) Object & Zone Overlays (independently toggleable via "👁 Слои ▾" popover)
+    // 7) Object & Zone Overlays (unified under "👁 Слои ▾" popover)
     const showStatics = !!$("ovStatics")?.checked;
-    const showExclManual = !!$("ovExclManual")?.checked;
-    const showExclAuto = !!$("ovExclAuto")?.checked;
+    const showExclManual = !!$("ovExcl")?.checked;
+    const showExclAuto = !!$("ovExcl")?.checked;
     const showRoadTargets = !!$("ovRoadTargets")?.checked;
     const showRoadLinks = !!$("ovRoadLinks")?.checked;
     const showBridgePoints = !!$("ovBridgePoints")?.checked;
-    const showRiverAnchors = !!$("ovRiverAnchors")?.checked;
-    const showCoverage = !!$("ovCoverage")?.checked;
+    const showRiverAnchors = false;
+    const showCoverage = false;
     const showAmbientMasks = !!$("ovAmbientMasks")?.checked;
     const showAmbientCircles = !!$("ovAmbientCircles")?.checked;
     const showSpawnCurves = !!$("ovSpawnCurves")?.checked;
@@ -973,18 +1085,25 @@
 
     {
       ctx.save();
-      const drawZoneShape = (minX, minY, maxX, maxY, isEllipse) => {
+      const drawZoneShape = (minX, minY, maxX, maxY, isEllipse, rotDeg = 0) => {
         const p1 = worldToScreen(minX, maxY);
         const p2 = worldToScreen(maxX, minY);
         const w = p2.x - p1.x;
         const h = p2.y - p1.y;
+        const cx = p1.x + w * 0.5;
+        const cy = p1.y + h * 0.5;
+        const rad = -((rotDeg || 0) * Math.PI / 180);
+        ctx.save();
+        ctx.translate(cx, cy);
+        if (Math.abs(rad) > 0.001) ctx.rotate(rad);
         ctx.beginPath();
         if (isEllipse) {
-          ctx.ellipse(p1.x + w * 0.5, p1.y + h * 0.5, Math.max(1, Math.abs(w) * 0.5), Math.max(1, Math.abs(h) * 0.5), 0, 0, Math.PI * 2);
+          ctx.ellipse(0, 0, Math.max(1, Math.abs(w) * 0.5), Math.max(1, Math.abs(h) * 0.5), 0, 0, Math.PI * 2);
         } else {
-          ctx.rect(p1.x, p1.y, w, h);
+          ctx.rect(-w * 0.5, -h * 0.5, w, h);
         }
-        return { cx: p1.x + w * 0.5, cy: p1.y + h * 0.5, w: Math.abs(w), h: Math.abs(h) };
+        ctx.restore();
+        return { cx, cy, w: Math.abs(w), h: Math.abs(h) };
       };
       const drawZoneLabel = (text, cx, cy, w, h, color) => {
         if (!showZoneLabels || !text || w < 22 || h < 14) return;
@@ -1037,7 +1156,7 @@
           ctx.setLineDash([3, 4]);
           ctx.lineWidth = 1.1;
           ctx.strokeStyle = "rgba(224, 98, 88, 0.45)";
-          drawZoneShape(ex.minX, ex.minY, ex.maxX, ex.maxY, !!ex.isEllipse);
+          drawZoneShape(ex.minX, ex.minY, ex.maxX, ex.maxY, !!ex.isEllipse, ex.rotationDeg || 0);
           ctx.stroke();
         }
       }
@@ -1049,7 +1168,7 @@
           ctx.setLineDash([6, 4]);
           ctx.lineWidth = isSel ? 2.8 : 1.8;
           ctx.strokeStyle = isSel ? "#ffffff" : "#ff6b6b";
-          const g = drawZoneShape(ex.minX, ex.minY, ex.maxX, ex.maxY, ex.shape === "Ellipse");
+          const g = drawZoneShape(ex.minX, ex.minY, ex.maxX, ex.maxY, ex.shape === "Ellipse", ex.rotationDegrees || 0);
           ctx.fillStyle = isSel ? "rgba(255, 107, 107, 0.28)" : "rgba(255, 92, 92, 0.14)";
           ctx.fill();
           ctx.stroke();
@@ -1064,7 +1183,7 @@
           ctx.fillStyle = "rgba(232, 155, 60, 0.16)";
           ctx.strokeStyle = "#d9943d";
           ctx.lineWidth = 1.5;
-          const g = drawZoneShape(sb.minX, sb.minY, sb.maxX, sb.maxY, !!sb.isEllipse);
+          const g = drawZoneShape(sb.minX, sb.minY, sb.maxX, sb.maxY, !!sb.isEllipse, sb.rotationDeg || 0);
           ctx.fill();
           ctx.stroke();
           drawZoneLabel(sb.name || "POI", g.cx, g.cy, g.w, g.h, "#ffd28a");
@@ -1080,7 +1199,7 @@
           ctx.fillStyle = isLinkSrc ? "rgba(86, 212, 255, 0.26)" : isSel ? "rgba(255, 196, 86, 0.30)" : "rgba(232, 155, 60, 0.18)";
           ctx.strokeStyle = isLinkSrc ? "#56d4ff" : isSel ? "#ffffff" : "#f2aa4c";
           ctx.lineWidth = (isSel || isLinkSrc) ? 2.8 : 1.8;
-          const g = drawZoneShape(sb.minX, sb.minY, sb.maxX, sb.maxY, sb.shape === "Ellipse");
+          const g = drawZoneShape(sb.minX, sb.minY, sb.maxX, sb.maxY, sb.shape === "Ellipse", sb.rotationDegrees || 0);
           ctx.fill();
           ctx.stroke();
           drawZoneLabel(sb.name || `Зона #${i + 1}`, g.cx, g.cy, g.w, g.h, isLinkSrc ? "#a8ebff" : isSel ? "#ffffff" : "#ffd28a");
@@ -1135,7 +1254,7 @@
           ctx.lineWidth = isSel ? 2.8 : 1.7;
           ctx.strokeStyle = isSel ? "#ffffff" : "#5be39d";
           ctx.fillStyle = isSel ? "rgba(91, 227, 157, 0.22)" : "rgba(91, 227, 157, 0.11)";
-          const g = drawZoneShape(cz.minX, cz.minY, cz.maxX, cz.maxY, isEl);
+          const g = drawZoneShape(cz.minX, cz.minY, cz.maxX, cz.maxY, isEl, cz.rotationDegrees || 0);
           ctx.fill();
           ctx.stroke();
           ctx.setLineDash([]);
@@ -1385,26 +1504,81 @@
         }
       }
 
-      // Draw 8 resize handles around the selected static/exclusion/coverage zone
-      if (app.tool === "select" && app.selectedItem && (app.selectedItem.kind === "static" || app.selectedItem.kind === "exclusion" || app.selectedItem.kind === "coverage")) {
-        const z = getSelectedObject();
-        if (z) {
-          const handles = getZoneHandles(z);
-          ctx.save();
-          ctx.setLineDash([]);
-          ctx.strokeStyle = app.selectedItem.kind === "exclusion" ? "#ff6b6b" : app.selectedItem.kind === "coverage" ? "#5be39d" : "#f2aa4c";
-          ctx.lineWidth = 1;
-          const tl = worldToScreen(Math.min(z.minX, z.maxX), Math.max(z.minY, z.maxY));
-          const br = worldToScreen(Math.max(z.minX, z.maxX), Math.min(z.minY, z.maxY));
-          ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
-          for (const h of handles) {
-            ctx.fillStyle = "#ffffff";
-            ctx.strokeStyle = "#0b1016";
-            ctx.lineWidth = 1.5;
-            ctx.fillRect(h.x - 4.5, h.y - 4.5, 9, 9);
-            ctx.strokeRect(h.x - 4.5, h.y - 4.5, 9, 9);
+      // Draw 8 rotated resize handles + rotation handle (↻) around selected zone or auto-bridge
+      if (app.tool === "select" && app.selectedItem) {
+        const sk = app.selectedItem.kind;
+        if (sk === "static" || sk === "exclusion" || sk === "coverage") {
+          const z = getSelectedObject();
+          if (z) {
+            const handles = getZoneHandles(z);
+            const rotH = getRotateHandle(app.selectedItem, z);
+            ctx.save();
+            ctx.setLineDash([]);
+            ctx.strokeStyle = sk === "exclusion" ? "#ff6b6b" : sk === "coverage" ? "#5be39d" : "#f2aa4c";
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(handles[0].x, handles[0].y);
+            ctx.lineTo(handles[2].x, handles[2].y);
+            ctx.lineTo(handles[4].x, handles[4].y);
+            ctx.lineTo(handles[6].x, handles[6].y);
+            ctx.closePath();
+            ctx.stroke();
+            for (const h of handles) {
+              ctx.fillStyle = "#ffffff";
+              ctx.strokeStyle = "#0b1016";
+              ctx.lineWidth = 1.5;
+              ctx.fillRect(h.x - 4.5, h.y - 4.5, 9, 9);
+              ctx.strokeRect(h.x - 4.5, h.y - 4.5, 9, 9);
+            }
+            if (rotH) {
+              ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+              ctx.lineWidth = 1.3;
+              ctx.beginPath();
+              ctx.moveTo(rotH.ax, rotH.ay);
+              ctx.lineTo(rotH.hx, rotH.hy);
+              ctx.stroke();
+              ctx.fillStyle = "#122130";
+              ctx.strokeStyle = "#56d4ff";
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.arc(rotH.hx, rotH.hy, 9.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = "#e8f6ff";
+              ctx.font = "bold 12px ui-sans-serif, system-ui, sans-serif";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText("↻", rotH.hx, rotH.hy + 0.5);
+            }
+            ctx.restore();
           }
-          ctx.restore();
+        } else if (sk === "autoBridge") {
+          const br = getSelectedBridgeOverlay();
+          if (br) {
+            const rotH = getRotateHandle(app.selectedItem, br);
+            if (rotH) {
+              ctx.save();
+              ctx.strokeStyle = "rgba(86, 212, 255, 0.9)";
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.moveTo(rotH.ax, rotH.ay);
+              ctx.lineTo(rotH.hx, rotH.hy);
+              ctx.stroke();
+              ctx.fillStyle = "#122130";
+              ctx.strokeStyle = "#56d4ff";
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.arc(rotH.hx, rotH.hy, 9.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = "#e8f6ff";
+              ctx.font = "bold 12px ui-sans-serif, system-ui, sans-serif";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText("↻", rotH.hx, rotH.hy + 0.5);
+              ctx.restore();
+            }
+          }
         }
       }
 
@@ -1790,6 +1964,128 @@
       }
     }
 
+    // 13) Ruler measurement overlay (2-point segment or multi-point polyline, custom speed)
+    if (app.ruler && app.ruler.points && app.ruler.points.length > 0) {
+      const pts = app.ruler.points.slice();
+      if (!app.ruler.locked && app.tool === "ruler" && app.hoverWorld) {
+        pts.push({ x: Math.round(app.hoverWorld.x), y: Math.round(app.hoverWorld.y), preview: true });
+      }
+      if (pts.length >= 2) {
+        let total = 0;
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Shadow pass
+        ctx.strokeStyle = "#081018";
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        pts.forEach((p, i) => {
+          const sp = worldToScreen(p.x, p.y);
+          if (i === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.stroke();
+
+        // Main dashed line
+        ctx.strokeStyle = "#ffd166";
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        pts.forEach((p, i) => {
+          const sp = worldToScreen(p.x, p.y);
+          if (i === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Segment labels
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1];
+          const b = pts[i];
+          const segDist = Math.hypot(b.x - a.x, b.y - a.y);
+          total += segDist;
+          if (pts.length >= 3 && segDist >= 4 && pts.length <= 14) {
+            const sa = worldToScreen(a.x, a.y);
+            const sb = worldToScreen(b.x, b.y);
+            const smx = (sa.x + sb.x) * 0.5;
+            const smy = (sa.y + sb.y) * 0.5;
+            const segTxt = `${segDist.toFixed(0)} т.`;
+            ctx.font = "bold 10.5px ui-monospace, monospace";
+            const stw = ctx.measureText(segTxt).width;
+            ctx.fillStyle = "rgba(10, 16, 24, 0.85)";
+            ctx.beginPath();
+            ctx.roundRect(smx - stw * 0.5 - 5, smy - 8, stw + 10, 16, 4);
+            ctx.fill();
+            ctx.fillStyle = "#ffd88a";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(segTxt, smx, smy);
+          }
+        }
+
+        // Vertices
+        pts.forEach((p, i) => {
+          const sp = worldToScreen(p.x, p.y);
+          const isFirst = i === 0;
+          const isLast = i === pts.length - 1;
+          ctx.fillStyle = isFirst ? "#4be07a" : isLast ? "#ff7a98" : "#56d4ff";
+          ctx.strokeStyle = "#080b10";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, pts.length > 2 ? 6.5 : 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          if (pts.length > 2 && !p.preview) {
+            ctx.fillStyle = "#081018";
+            ctx.font = "bold 9px ui-monospace, monospace";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(String(i + 1), sp.x, sp.y + 0.5);
+          }
+        });
+
+        // Summary badge
+        const pFirst = pts[0];
+        const pLast = pts[pts.length - 1];
+        const spLast = worldToScreen(pLast.x, pLast.y);
+        const spFirst = worldToScreen(pFirst.x, pFirst.y);
+        const bx = pts.length === 2 ? (spFirst.x + spLast.x) * 0.5 : spLast.x;
+        const by = (pts.length === 2 ? (spFirst.y + spLast.y) * 0.5 : spLast.y) - 18;
+        const chunks = total / 16;
+        const spd = Math.max(0.1, Number(app.ruler.speed) || 3.7);
+        const label = pts.length > 2
+          ? `Σ ${total.toFixed(1)} т. (${chunks.toFixed(1)} ч.) | ${pts.length} тчк | ~${formatWalkTime(total)} @ ${spd}`
+          : `${total.toFixed(1)} т. (${chunks.toFixed(1)} ч.) | Δ ${Math.round(Math.abs(pLast.x - pFirst.x))}, ${Math.round(Math.abs(pLast.y - pFirst.y))} | ~${formatWalkTime(total)} @ ${spd}`;
+
+        ctx.font = "bold 11.5px ui-monospace, monospace";
+        const tw = ctx.measureText(label).width;
+        const padX = 8;
+        ctx.fillStyle = "rgba(10, 16, 24, 0.94)";
+        ctx.strokeStyle = "#ffd166";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(bx - tw * 0.5 - padX, by - 11, tw + padX * 2, 22, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fff4d2";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, bx, by);
+        ctx.restore();
+      } else {
+        const sp = worldToScreen(pts[0].x, pts[0].y);
+        ctx.save();
+        ctx.fillStyle = "#4be07a";
+        ctx.strokeStyle = "#080b10";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     $("stZoom").textContent = `Масштаб: ${pxPerTile.toFixed(2)} px/тайл | Видимо: ${Math.round(app.cam.halfW * 2)}×${Math.round(app.cam.halfH * 2)} т.`;
   }
 
@@ -1829,25 +2125,19 @@
         ["#6cc670", "Суша"],
         ["#2a583e", "Глубоко внутри"]
       ];
+    } else if (mode === "tiles") {
+      const merged = { ...(app.defaultTileColors || {}), ...(app.tileColors || {}) };
+      items = Object.keys(merged).slice(0, 18).map((tid) => [merged[tid], tid]);
     } else {
+      const order = ["DeepOcean", "Beach", "RockyBeach", "Snow", "Tundra", "Taiga", "Plains", "Forest", "Swamp", "Hills", "Mountain", "Savanna", "Badlands", "Desert"];
+      const customItems = (app.customBiomeSlots || []).map((cs) => [biomeColorByEnum(cs.id), biomeNameByEnum(cs.id)]);
       items = [
-        ["#0b121d", "Океан (Space)"],
+        [biomeColorByEnum("DeepOcean"), `${biomeNameByEnum("DeepOcean")} (Space)`],
         ["#6c92a8", "Мелководье (пуст.)"],
         ["#185680", "Глуб. вода"],
         ["#44a8ca", "Речн. вода"],
-        ["#e0ca8e", "Пляж"],
-        ["#7c7a7e", "Скальн. пляж"],
-        ["#e0ecf6", "Снег"],
-        ["#9cb6ae", "Тундра"],
-        ["#9a7638", "Тайга"],
-        ["#6c9c4e", "Равнины"],
-        ["#366c38", "Лес"],
-        ["#42583e", "Болото"],
-        ["#7e6848", "Холмы"],
-        ["#86888e", "Горы"],
-        ["#b6a64e", "Саванна"],
-        ["#b07248", "Пустоши"],
-        ["#dabc76", "Пустыня"]
+        ...order.slice(1).map((eb) => [biomeColorByEnum(eb), biomeNameByEnum(eb)]),
+        ...customItems
       ];
     }
     el.innerHTML = items
@@ -1861,6 +2151,9 @@
       const res = await apiPost("/api/inspect", {
         config: app.config,
         biomes: app.biomes,
+        customBiomeSlots: app.customBiomeSlots,
+        bridgeOverrides: app.bridgeOverrides,
+        zoneRotations: buildZoneRotationsMap(),
         seed: app.seed,
         tileX: tx,
         tileY: ty,
@@ -1870,6 +2163,7 @@
       });
       const t = res.tile;
       app.inspectData = t;
+      if ($("propPanel")) $("propPanel").classList.add("hidden");
       $("inspector").classList.remove("hidden");
       $("inspectorTitle").textContent = `Тайл (${t.tileX}, ${t.tileY})`;
 
@@ -1893,7 +2187,7 @@
 
       $("inspectorBody").innerHTML = [
         ["Чанк (16×16)", `${t.chunkX}, ${t.chunkY} (лок. ${t.localX}, ${t.localY})`],
-        ["Биом", `${t.biome} (${BIOME_LABELS[t.biome] || t.biome})`],
+        ["Биом", `${biomeNameByEnum(t.biome)} (${t.biome})`],
         ["Домин. биом чанка", t.dominantBiome],
         ["Темп. пояс", `${t.temperatureBand}`],
         ["Тайл", t.tileId],
@@ -2030,30 +2324,23 @@
   function renderAllTabs() {
     if (!app.config) return;
     renderWorldTab();
-    renderRiversTab();
     renderBiomesTab();
-    renderMapsTab();
+    renderRiversTab();
     renderPoiTab();
+    renderBrushPanel();
+    renderSelectionPanel();
   }
 
   function renderWorldTab() {
     const c = app.config;
     const host = $("tab-world");
+    const hasContinentMask = !!(app.mapActive.continent && app.mapCanvases.continent.width > 0);
     host.innerHTML = `
       <div class="section">
-        <div class="section-title">Зерно и размер континента</div>
-        <div class="field">
-          <div class="field-label"><span>Сид (Seed)</span><code>не хранится в YAML</code></div>
-          <div class="seed-row">
-            <button class="btn btn-sm" id="seedDec">−</button>
-            <input type="number" id="seedInput" value="${app.seed}" />
-            <button class="btn btn-sm" id="seedInc">+</button>
-            <button class="btn btn-sm" id="seedRand">🎲</button>
-          </div>
-        </div>
+        <div class="section-title">Размер континента</div>
         ${sliderHtml("Радиус континента (R)", "islandRadius", "islandRadius", c.islandRadius, 128, 2048, 8)}
         <div class="preset-row">
-          <button class="btn btn-xs" data-rpreset="256">R=256 (512×512)</button>
+          <button class="btn btn-xs" data-rpreset="256">R=256 (512)</button>
           <button class="btn btn-xs" data-rpreset="512">R=512 (1k)</button>
           <button class="btn btn-xs" data-rpreset="768">R=768 (1.5k)</button>
           <button class="btn btn-xs" data-rpreset="1000">R=1000 (2k)</button>
@@ -2062,8 +2349,12 @@
         <div class="hint" id="radiusHint"></div>
       </div>
 
-      <div class="section">
-        <div class="section-title">Форма континента</div>
+      ${renderLayerCardHtml("continent")}
+      ${renderLayerCardHtml("height")}
+
+      <div class="section ${hasContinentMask ? "proc-dimmed" : ""}">
+        <div class="section-title">Форма континента (процедурная)</div>
+        ${hasContinentMask ? `<div class="proc-note">Активна ручная маска суши — эти параметры почти не влияют на контур берега.</div>` : ""}
         ${sliderHtml("Переход берега (внутрь)", "islandCoastWidth", "islandCoastWidth", c.islandCoastWidth, 16, 400, 4)}
         ${sliderHtml("Эллиптичность", "continentEllipticity", "continentEllipticity", c.continentEllipticity, 0, 0.45, 0.01)}
         ${sliderHtml("Полуострова", "continentPeninsulaStrength", "continentPeninsulaStrength", c.continentPeninsulaStrength, 0, 0.45, 0.01)}
@@ -2096,27 +2387,26 @@
       </div>
 
       <div class="section">
-        <div class="section-title">Биомы, диффузия и шумы</div>
+        <div class="section-title">Шумы, диффузия и пороги температур</div>
+        ${checkHtml("Спавнить объекты окружения", "enableFeatures", "enableFeatures", c.enableFeatures)}
         ${intPairHtml("Размер региона биома", "biomeMinSizeTiles", c.biomeMinSizeTiles, "biomeMaxSizeTiles", c.biomeMaxSizeTiles, "min", "max", 12, 480)}
         ${sliderHtml("Радиус диффузии", "biomeDiffusionRadiusTiles", "biomeDiffusionRadiusTiles", c.biomeDiffusionRadiusTiles, 0, 48, 1)}
         ${sliderHtml("Сила диффузии", "biomeDiffusionStrength", "biomeDiffusionStrength", c.biomeDiffusionStrength, 0, 1, 0.05)}
         ${sliderHtml("Частота диффузии", "biomeDiffusionNoiseFrequency", "biomeDiffusionNoiseFrequency", c.biomeDiffusionNoiseFrequency, 0.02, 0.8, 0.01)}
-        ${sliderHtml("Частота континент.", "continentalFrequency", "continentalFrequency", c.continentalFrequency, 0.0004, 0.01, 0.0002)}
-        ${sliderHtml("Частота высоты", "elevationFrequency", "elevationFrequency", c.elevationFrequency, 0.0005, 0.02, 0.0005)}
-        ${sliderHtml("Октавы высоты", "elevationOctaves", "elevationOctaves", c.elevationOctaves, 1, 8, 1)}
-        ${sliderHtml("Частота темп.", "temperatureFrequency", "temperatureFrequency", c.temperatureFrequency, 0.0002, 0.008, 0.0001)}
-        ${sliderHtml("Частота влажн.", "humidityFrequency", "humidityFrequency", c.humidityFrequency, 0.0004, 0.01, 0.0002)}
-        ${checkHtml("Спавнить объекты окружения", "enableFeatures", "enableFeatures", c.enableFeatures)}
-      </div>
-
-      <div class="section">
-        <div class="section-title">Пороги температур (5 зон) и гор</div>
-        ${sliderHtml("Макс. VeryCold", "tempVeryColdMax", "tempVeryColdMax", c.tempVeryColdMax, -1, 1, 0.02)}
-        ${sliderHtml("Макс. Cold", "tempColdMax", "tempColdMax", c.tempColdMax, -1, 1, 0.02)}
-        ${sliderHtml("Макс. Normal", "tempNormalMax", "tempNormalMax", c.tempNormalMax, -1, 1, 0.02)}
-        ${sliderHtml("Макс. Warm", "tempWarmMax", "tempWarmMax", c.tempWarmMax, -1, 1, 0.02)}
-        ${sliderHtml("Порог холмов", "hillsThreshold", "hillsThreshold", c.hillsThreshold, -0.5, 1, 0.02)}
-        ${sliderHtml("Порог гор", "mountainThreshold", "mountainThreshold", c.mountainThreshold, -0.2, 1.2, 0.02)}
+        <details class="proto-details">
+          <summary>Продвинутые шумы и температурные пояса</summary>
+          ${sliderHtml("Частота континент.", "continentalFrequency", "continentalFrequency", c.continentalFrequency, 0.0004, 0.01, 0.0002)}
+          ${sliderHtml("Частота высоты", "elevationFrequency", "elevationFrequency", c.elevationFrequency, 0.0005, 0.02, 0.0005)}
+          ${sliderHtml("Октавы высоты", "elevationOctaves", "elevationOctaves", c.elevationOctaves, 1, 8, 1)}
+          ${sliderHtml("Частота темп.", "temperatureFrequency", "temperatureFrequency", c.temperatureFrequency, 0.0002, 0.008, 0.0001)}
+          ${sliderHtml("Частота влажн.", "humidityFrequency", "humidityFrequency", c.humidityFrequency, 0.0004, 0.01, 0.0002)}
+          ${sliderHtml("Макс. VeryCold", "tempVeryColdMax", "tempVeryColdMax", c.tempVeryColdMax, -1, 1, 0.02)}
+          ${sliderHtml("Макс. Cold", "tempColdMax", "tempColdMax", c.tempColdMax, -1, 1, 0.02)}
+          ${sliderHtml("Макс. Normal", "tempNormalMax", "tempNormalMax", c.tempNormalMax, -1, 1, 0.02)}
+          ${sliderHtml("Макс. Warm", "tempWarmMax", "tempWarmMax", c.tempWarmMax, -1, 1, 0.02)}
+          ${sliderHtml("Порог холмов", "hillsThreshold", "hillsThreshold", c.hillsThreshold, -0.5, 1, 0.02)}
+          ${sliderHtml("Порог гор", "mountainThreshold", "mountainThreshold", c.mountainThreshold, -0.2, 1.2, 0.02)}
+        </details>
       </div>
     `;
 
@@ -2127,16 +2417,6 @@
     };
     updRadiusHint();
     renderCoastDiagram($("coastDiagram"));
-
-    const applySeed = (v) => {
-      app.seed = parseInt(v, 10) || 0;
-      $("seedInput").value = app.seed;
-      scheduleRender(60);
-    };
-    $("seedInput").addEventListener("input", (e) => applySeed(e.target.value));
-    $("seedDec").onclick = () => applySeed(app.seed - 1);
-    $("seedInc").onclick = () => applySeed(app.seed + 1);
-    $("seedRand").onclick = () => applySeed(Math.floor(Math.random() * 999999) + 1);
 
     host.querySelectorAll("[data-rpreset]").forEach((btn) => {
       btn.onclick = () => {
@@ -2186,81 +2466,101 @@
     });
 
     makeBinding(host, '[data-cb="enableFeatures"]', c, "enableFeatures", { isBool: true });
+    bindLayerControls(host);
     applyCollapsibleSections(host, "world");
   }
 
   function renderRiversTab() {
     const c = app.config;
     const host = $("tab-rivers");
+    const riversOn = !!c.enableRivers;
+    const roadsOn = !!c.enableRoads;
+    const bridgesOn = !!c.enableBridges;
+    const onlyRoadsOrMarkers = c.bridgesOnlyOnRoadsOrMarkers ?? true;
     host.innerHTML = `
       <div class="section">
         <div class="section-title">Водные преграды (реки и озёра)</div>
-        ${checkHtml("Включить генератор рек", "enableRivers", "enableRivers", c.enableRivers)}
-        ${checkHtml("Якорные реки мапперов", "enableAuthoredRivers", "enableAuthoredRivers", c.enableAuthoredRivers)}
-        ${checkHtml("Притягивать реки к End-маркеру", "enableProceduralRiverCapture", "enableProceduralRiverCapture", c.enableProceduralRiverCapture)}
-        ${sliderHtml("Число процедурных рек", "proceduralRiverCount", "proceduralRiverCount", c.proceduralRiverCount, 0, 14, 1)}
-        ${sliderHtml("Мин. ширина реки", "riverMinWidth", "riverMinWidth", c.riverMinWidth, 4, 24, 0.5)}
-        ${sliderHtml("Макс. ширина реки", "riverMaxWidth", "riverMaxWidth", c.riverMaxWidth, 4, 32, 0.5)}
-        ${sliderHtml("Извилистость (меандры)", "riverMeanderStrength", "riverMeanderStrength", c.riverMeanderStrength, 0, 2, 0.05)}
+        ${checkHtml("Процедурный генератор рек", "enableRivers", "enableRivers", riversOn)}
         ${sliderHtml("Отступ от статик-зон", "riverStaticChunkPadding", "riverStaticChunkPadding", c.riverStaticChunkPadding, 0, 24, 0.5)}
         ${intPairHtml("Берег водоёмов (рек и озёр)", "riverBeachMinTiles", c.riverBeachMinTiles, "riverBeachMaxTiles", c.riverBeachMaxTiles, "min", "max", 0, 8)}
         ${intPairHtml("Мелководье водоёмов (рек и озёр)", "riverShallowMinTiles", c.riverShallowMinTiles, "riverShallowMaxTiles", c.riverShallowMaxTiles, "min", "max", 0, 8)}
-        ${sliderHtml("Частота шума рек", "riverFrequency", "riverFrequency", c.riverFrequency, 0.0005, 0.01, 0.0002)}
-        ${sliderHtml("Порог хребта реки", "riverRidgeThreshold", "riverRidgeThreshold", c.riverRidgeThreshold, 0.7, 0.99, 0.005)}
-        <p class="hint">Озёра рисуются пятнами вручную на той же <b>карте водных преград</b> во вкладке «Карты» — с теми же сглаженными берегами и глубиной.</p>
+        ${riversOn ? `
+          ${sliderHtml("Число процедурных рек", "proceduralRiverCount", "proceduralRiverCount", c.proceduralRiverCount, 0, 14, 1)}
+          ${sliderHtml("Мин. ширина реки", "riverMinWidth", "riverMinWidth", c.riverMinWidth, 4, 24, 0.5)}
+          ${sliderHtml("Макс. ширина реки", "riverMaxWidth", "riverMaxWidth", c.riverMaxWidth, 4, 32, 0.5)}
+          ${sliderHtml("Извилистость (меандры)", "riverMeanderStrength", "riverMeanderStrength", c.riverMeanderStrength, 0, 2, 0.05)}
+          ${sliderHtml("Частота шума рек", "riverFrequency", "riverFrequency", c.riverFrequency, 0.0005, 0.01, 0.0002)}
+          ${sliderHtml("Порог хребта реки", "riverRidgeThreshold", "riverRidgeThreshold", c.riverRidgeThreshold, 0.7, 0.99, 0.005)}
+        ` : `<p class="hint">Процедурные реки выключены — используйте маску воды ниже (инструменты 🖌 и 〰 слева от карты).</p>`}
       </div>
+
+      ${renderLayerCardHtml("river")}
 
       <div class="section">
         <div class="section-title">Дороги</div>
-        ${checkHtml("Включить дороги", "enableRoads", "enableRoads", c.enableRoads)}
-        ${checkHtml("Авто-кольцо дорог без POI", "generateDefaultRoadLoop", "generateDefaultRoadLoop", c.generateDefaultRoadLoop)}
-        ${sliderHtml("Ширина дороги", "roadWidth", "roadWidth", c.roadWidth, 1, 10, 0.2)}
-        ${sliderHtml("Амплитуда изгиба дороги", "roadWarpAmplitude", "roadWarpAmplitude", c.roadWarpAmplitude, 0, 60, 1)}
-        ${sliderHtml("Частота изгиба дороги", "roadWarpFrequency", "roadWarpFrequency", c.roadWarpFrequency, 0.002, 0.06, 0.001)}
-        ${textHtml("Тайл дороги", "roadTile", "roadTile", c.roadTile)}
-        ${textHtml("Тайл края дороги", "roadEdgeTile", "roadEdgeTile", c.roadEdgeTile)}
+        ${checkHtml("Включить дороги по точкам", "enableRoads", "enableRoads", roadsOn)}
+        ${roadsOn ? `
+          ${sliderHtml("Ширина дороги", "roadWidth", "roadWidth", c.roadWidth, 1, 10, 0.2)}
+          ${sliderHtml("Амплитуда изгиба дороги", "roadWarpAmplitude", "roadWarpAmplitude", c.roadWarpAmplitude, 0, 60, 1)}
+          ${sliderHtml("Частота изгиба дороги", "roadWarpFrequency", "roadWarpFrequency", c.roadWarpFrequency, 0.002, 0.06, 0.001)}
+        ` : `<p class="hint">Включите для дорог между точками или рисуйте маску дорог ниже (инструменты 🖌 и ═ слева).</p>`}
+        <details class="proto-details">
+          <summary>Прототипы SS14 (тайлы дорог)</summary>
+          ${textHtml("Тайл дороги", "roadTile", "roadTile", c.roadTile)}
+          ${textHtml("Тайл края дороги", "roadEdgeTile", "roadEdgeTile", c.roadEdgeTile)}
+        </details>
       </div>
+
+      ${renderLayerCardHtml("road")}
 
       <div class="section">
         <div class="section-title">Мосты</div>
-        ${checkHtml("Включить мосты", "enableBridges", "enableBridges", c.enableBridges)}
-        ${checkHtml("Только по дорогам и маркерам", "bridgesOnlyOnRoadsOrMarkers", "bridgesOnlyOnRoadsOrMarkers", c.bridgesOnlyOnRoadsOrMarkers ?? true)}
-        <p class="hint">Точки дорог (<b>${(c.roadTargetPoints || []).length}</b>) и маркеры мостов (<b>${(c.bridgePoints || []).length}</b>) настраиваются во вкладке <b>«Тест / POI»</b>.</p>
-        ${sliderHtml("Ширина моста", "bridgeWidth", "bridgeWidth", c.bridgeWidth, 2, 10, 0.2)}
-        ${sliderHtml("Мин. дистанция (чанки)", "bridgeMinSpacingChunks", "bridgeMinSpacingChunks", c.bridgeMinSpacingChunks, 1, 20, 0.5)}
-        ${sliderHtml("Сред. дистанция (чанки)", "bridgeAvgSpacingChunks", "bridgeAvgSpacingChunks", c.bridgeAvgSpacingChunks, 1, 24, 0.5)}
-        ${sliderHtml("Макс. дистанция (чанки)", "bridgeMaxSpacingChunks", "bridgeMaxSpacingChunks", c.bridgeMaxSpacingChunks, 2, 32, 0.5)}
-        ${sliderHtml("Макс. длина пролёта (т.)", "bridgeMaxSpanTiles", "bridgeMaxSpanTiles", c.bridgeMaxSpanTiles, 8, 64, 1)}
-        ${sliderHtml("Кривизна центра (тайлы)", "bridgeCurvatureTiles", "bridgeCurvatureTiles", c.bridgeCurvatureTiles, 0, 6, 0.1)}
-        ${sliderHtml("Шанс каменного моста", "stoneBridgeChance", "stoneBridgeChance", c.stoneBridgeChance, 0, 1, 0.05)}
-        <div class="field-row">
-          ${textHtml("Дерево (тайл)", "woodBridgeTile", "woodBridgeTile", c.woodBridgeTile)}
-          ${textHtml("Камень (тайл)", "stoneBridgeTile", "stoneBridgeTile", c.stoneBridgeTile)}
-        </div>
-        <div class="field-row">
-          ${textHtml("Дерев. забор", "woodBridgeRailing", "woodBridgeRailing", c.woodBridgeRailing)}
-          ${textHtml("Кам. забор", "stoneBridgeRailing", "stoneBridgeRailing", c.stoneBridgeRailing)}
-        </div>
-        <div class="field-row">
-          ${textHtml("Дер. внешн. угол", "woodBridgeOuterCornerRailing", "woodBridgeOuterCornerRailing", c.woodBridgeOuterCornerRailing)}
-          ${textHtml("Кам. внешн. угол", "stoneBridgeOuterCornerRailing", "stoneBridgeOuterCornerRailing", c.stoneBridgeOuterCornerRailing)}
-        </div>
-        <div class="field-row">
-          ${textHtml("Дер. малый угол", "woodBridgeCornerRailing", "woodBridgeCornerRailing", c.woodBridgeCornerRailing)}
-          ${textHtml("Кам. малый угол", "stoneBridgeCornerRailing", "stoneBridgeCornerRailing", c.stoneBridgeCornerRailing)}
-        </div>
-        <div class="field-row">
-          ${textHtml("Подложка забора", "bridgeRailingUnderlayEntity", "bridgeRailingUnderlayEntity", c.bridgeRailingUnderlayEntity)}
-          ${textHtml("Дно у края моста", "bridgeWaterEdgeTile", "bridgeWaterEdgeTile", c.bridgeWaterEdgeTile)}
-        </div>
+        ${checkHtml("Включить мосты", "enableBridges", "enableBridges", bridgesOn)}
+        ${bridgesOn ? `
+          ${checkHtml("Только по дорогам и маркерам", "bridgesOnlyOnRoadsOrMarkers", "bridgesOnlyOnRoadsOrMarkers", onlyRoadsOrMarkers)}
+          ${sliderHtml("Ширина моста", "bridgeWidth", "bridgeWidth", c.bridgeWidth, 2, 10, 0.2)}
+          ${!onlyRoadsOrMarkers ? `
+            ${sliderHtml("Мин. дистанция (чанки)", "bridgeMinSpacingChunks", "bridgeMinSpacingChunks", c.bridgeMinSpacingChunks, 1, 20, 0.5)}
+            ${sliderHtml("Сред. дистанция (чанки)", "bridgeAvgSpacingChunks", "bridgeAvgSpacingChunks", c.bridgeAvgSpacingChunks, 1, 24, 0.5)}
+            ${sliderHtml("Макс. дистанция (чанки)", "bridgeMaxSpacingChunks", "bridgeMaxSpacingChunks", c.bridgeMaxSpacingChunks, 2, 32, 0.5)}
+          ` : ""}
+          ${sliderHtml("Макс. длина пролёта (т.)", "bridgeMaxSpanTiles", "bridgeMaxSpanTiles", c.bridgeMaxSpanTiles, 8, 64, 1)}
+          ${sliderHtml("Кривизна центра (тайлы)", "bridgeCurvatureTiles", "bridgeCurvatureTiles", c.bridgeCurvatureTiles, 0, 6, 0.1)}
+          ${sliderHtml("Шанс каменного моста", "stoneBridgeChance", "stoneBridgeChance", c.stoneBridgeChance, 0, 1, 0.05)}
+          <p class="hint">Кликните любой авто-мост на карте инструментом <b>👆 Выбор</b>, чтобы изменить его материал, ширину, изгиб, поворот или скрыть.</p>
+          <details class="proto-details">
+            <summary>Прототипы SS14 (тайлы и перила мостов)</summary>
+            <div class="field-row">
+              ${textHtml("Дерево (тайл)", "woodBridgeTile", "woodBridgeTile", c.woodBridgeTile)}
+              ${textHtml("Камень (тайл)", "stoneBridgeTile", "stoneBridgeTile", c.stoneBridgeTile)}
+            </div>
+            <div class="field-row">
+              ${textHtml("Дерев. забор", "woodBridgeRailing", "woodBridgeRailing", c.woodBridgeRailing)}
+              ${textHtml("Кам. забор", "stoneBridgeRailing", "stoneBridgeRailing", c.stoneBridgeRailing)}
+            </div>
+            <div class="field-row">
+              ${textHtml("Дер. внешн. угол", "woodBridgeOuterCornerRailing", "woodBridgeOuterCornerRailing", c.woodBridgeOuterCornerRailing)}
+              ${textHtml("Кам. внешн. угол", "stoneBridgeOuterCornerRailing", "stoneBridgeOuterCornerRailing", c.stoneBridgeOuterCornerRailing)}
+            </div>
+            <div class="field-row">
+              ${textHtml("Дер. малый угол", "woodBridgeCornerRailing", "woodBridgeCornerRailing", c.woodBridgeCornerRailing)}
+              ${textHtml("Кам. малый угол", "stoneBridgeCornerRailing", "stoneBridgeCornerRailing", c.stoneBridgeCornerRailing)}
+            </div>
+            <div class="field-row">
+              ${textHtml("Подложка забора", "bridgeRailingUnderlayEntity", "bridgeRailingUnderlayEntity", c.bridgeRailingUnderlayEntity)}
+              ${textHtml("Дно у края моста", "bridgeWaterEdgeTile", "bridgeWaterEdgeTile", c.bridgeWaterEdgeTile)}
+            </div>
+          </details>
+        ` : `<p class="hint">Мосты отключены.</p>`}
       </div>
+
+      ${renderRoadNodesAndBridgesHtml()}
     `;
 
-    [
-      "enableRivers", "enableAuthoredRivers", "enableProceduralRiverCapture",
-      "enableRoads", "generateDefaultRoadLoop", "enableBridges",
-      "bridgesOnlyOnRoadsOrMarkers"
-    ].forEach((k) => makeBinding(host, `[data-cb="${k}"]`, c, k, { isBool: true }));
+    makeBinding(host, '[data-cb="enableRivers"]', c, "enableRivers", { isBool: true, onChange: () => renderRiversTab() });
+    makeBinding(host, '[data-cb="enableRoads"]', c, "enableRoads", { isBool: true, onChange: () => renderRiversTab() });
+    makeBinding(host, '[data-cb="enableBridges"]', c, "enableBridges", { isBool: true, onChange: () => renderRiversTab() });
+    makeBinding(host, '[data-cb="bridgesOnlyOnRoadsOrMarkers"]', c, "bridgesOnlyOnRoadsOrMarkers", { isBool: true, onChange: () => renderRiversTab() });
 
     [
       ["proceduralRiverCount", true], ["riverMinWidth", false], ["riverMaxWidth", false],
@@ -2289,6 +2589,9 @@
         scheduleRender(120);
       });
     });
+
+    bindLayerControls(host);
+    bindRoadNodesAndBridges(host);
     applyCollapsibleSections(host, "rivers");
   }
 
@@ -2301,18 +2604,28 @@
     }
     const b = biomes[app.selectedBiomeIdx] || biomes[0];
     const bands = app.meta?.temperatureBands || ["VeryCold", "Cold", "Normal", "Warm", "VeryWarm"];
+    const enumBiomes = getAllBiomeSlotIds();
+    const curBindingEntry = Object.entries(app.config.biomes || {}).find(([, pid]) => pid === b.id);
+    const curBindingEnum = curBindingEntry ? curBindingEntry[0] : "";
+    const boundEnums = Object.keys(app.config.biomes || {});
+    const unboundEnums = enumBiomes.filter((eb) => !(eb in (app.config.biomes || {})));
+    const allTileIds = Array.from(new Set([
+      ...Object.keys(app.defaultTileColors || {}),
+      ...Object.keys(app.tileColors || {})
+    ])).sort();
+    const curBiomeColor = guessBiomeColor(b);
 
     host.innerHTML = `
       <div class="section">
         <div class="section-title">
-          <span>Прототипы биомов (${biomes.length})</span>
+          <span>Биомы (${biomes.length})</span>
           <button class="btn btn-xs" id="btnAddBiome">+ Биом</button>
         </div>
         <div class="biome-list">
           ${biomes.map((item, idx) => `
-            <button class="biome-btn ${idx === app.selectedBiomeIdx ? "active" : ""}" data-bidx="${idx}">
+            <button class="biome-btn ${idx === app.selectedBiomeIdx ? "active" : ""}" data-bidx="${idx}" title="${esc(item.id)}">
               <span class="swatch" style="background:${guessBiomeColor(item)}"></span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(item.id)}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(biomeDisplayName(item))}</span>
             </button>
           `).join("")}
         </div>
@@ -2320,11 +2633,33 @@
 
       <div class="section">
         <div class="section-title">
-          <span>${esc(b.id)}</span>
+          <span>${esc(biomeDisplayName(b))} <code style="font-weight:400;opacity:0.7;text-transform:none">${esc(b.id)}</code></span>
           <button class="btn btn-xs btn-danger" id="btnDelBiome">Удалить</button>
         </div>
-        ${textHtml("ID биома", "id", "id", b.id)}
-        ${textHtml("Основной тайл (база)", "tile", "tile", b.tile)}
+        ${textHtml("Название в редакторе", "displayName", "displayName", b.displayName || "", biomeDisplayName(b))}
+        <div class="field">
+          <div class="field-label"><span>Цвет закраски биома</span><code>colorHex</code></div>
+          <div class="color-hex-row">
+            <input type="color" id="biomeColorPick" value="${esc(curBiomeColor)}" />
+            <input type="text" id="biomeColorHex" value="${esc(b.colorHex || curBiomeColor)}" placeholder="#366c38" />
+            <button class="btn btn-xs" id="btnResetBiomeColor" type="button" title="Сбросить цвет на стандартный">↺</button>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-label"><span>Слот генератора (быстрая привязка)</span><code>world_gen_configs.yml</code></div>
+          <select id="biomeQuickSlot" class="select" style="width:100%">
+            <option value="">— не привязан —</option>
+            ${enumBiomes.map((eb) => `<option value="${eb}" ${curBindingEnum === eb ? "selected" : ""}>${esc(getSlotLabel(eb))} (${eb})${app.config.biomes[eb] && app.config.biomes[eb] !== b.id ? ` ← занят` : ""}</option>`).join("")}
+          </select>
+        </div>
+        ${textHtml("ID биома (тех. ключ YAML)", "id", "id", b.id)}
+        <div class="field">
+          <div class="field-label"><span>Основной тайл (база)</span><code>tile</code></div>
+          <div class="tile-input-row">
+            <input type="text" data-tx="tile" value="${esc(b.tile)}" />
+            <input type="color" class="color-mini" data-tc-tile="${esc(b.tile)}" value="${esc(tilePreviewColor(b.tile))}" title="Цвет тайла ${esc(b.tile)} в режиме «Тайлы SS14»" />
+          </div>
+        </div>
         <div class="field" style="margin-top:8px">
           <div class="field-label">
             <span>Вариации тайлов (${(b.tileVariants && b.tileVariants.length > 0) ? b.tileVariants.length : (b.variantTile ? 1 : 0)})</span>
@@ -2335,23 +2670,26 @@
             ${(b.tileVariants && b.tileVariants.length > 0)
               ? b.tileVariants.map((tv, vi) => `
                 <div class="feature-card" data-tvi="${vi}" style="padding:6px;margin-bottom:5px">
-                  <div style="display:grid;grid-template-columns:1fr 76px 26px;gap:5px;align-items:center">
+                  <div style="display:grid;grid-template-columns:1fr 24px 68px 24px;gap:5px;align-items:center">
                     <input type="text" data-tvk="tile" value="${esc(tv.tile)}" placeholder="Floor..." />
+                    <input type="color" class="color-mini" data-tc-tile="${esc(tv.tile)}" value="${esc(tilePreviewColor(tv.tile))}" title="Цвет тайла ${esc(tv.tile)} в режиме «Тайлы SS14»" />
                     <input type="number" data-tvk="chance" min="0" max="1" step="0.02" value="${tv.chance}" title="Частота (0..1)" />
                     <button class="btn btn-xs btn-danger" data-del-tv="${vi}" title="Удалить">✕</button>
                   </div>
                 </div>
               `).join("")
-              : `
-                <div class="field-row">
-                  ${textHtml("Вариант тайла (legacy)", "variantTile", "variantTile", b.variantTile || "", "пусто = нет")}
-                  <div class="field">
-                    <div class="field-label"><span>Частота</span><code>0..1</code></div>
-                    <input type="number" data-sn="variantChance" min="0" max="1" step="0.02" value="${b.variantChance ?? 0.35}" />
+              : b.variantTile
+                ? `
+                <div class="feature-card" data-tvi-legacy="1" style="padding:6px;margin-bottom:5px">
+                  <div style="display:grid;grid-template-columns:1fr 24px 68px 24px;gap:5px;align-items:center">
+                    <input type="text" data-tx="variantTile" value="${esc(b.variantTile)}" placeholder="Floor..." />
+                    <input type="color" class="color-mini" data-tc-tile="${esc(b.variantTile)}" value="${esc(tilePreviewColor(b.variantTile))}" title="Цвет тайла ${esc(b.variantTile)}" />
+                    <input type="number" data-sn="variantChance" min="0" max="1" step="0.02" value="${b.variantChance ?? 0.35}" title="Частота (0..1)" />
+                    <button class="btn btn-xs btn-danger" id="btnDelLegacyVar" title="Удалить">✕</button>
                   </div>
-                </div>
-                <input type="range" data-sr="variantChance" min="0" max="1" step="0.02" value="${b.variantChance ?? 0.35}" style="margin-bottom:4px" />
-              `}
+                  <input type="range" data-sr="variantChance" min="0" max="1" step="0.02" value="${b.variantChance ?? 0.35}" style="margin-top:4px" />
+                </div>`
+                : `<p class="hint subtle">Только основной тайл (100%). Нажмите «+ Вариация», чтобы добавить смесь тайлов.</p>`}
           </div>
         </div>
         <div class="field">
@@ -2365,8 +2703,16 @@
           ${textHtml("Вода (entity)", "waterEntity", "waterEntity", b.waterEntity || "", "пусто")}
           ${textHtml("Глуб. вода (entity)", "deepWaterEntity", "deepWaterEntity", b.deepWaterEntity || "", "пусто")}
         </div>
-        ${textHtml("Тайл под глуб. водой", "deepWaterTile", "deepWaterTile", b.deepWaterTile || "", "InvisibleFloorSpace")}
+        <div class="field">
+          <div class="field-label"><span>Тайл под глуб. водой</span><code>deepWaterTile</code></div>
+          <div class="tile-input-row">
+            <input type="text" data-tx="deepWaterTile" value="${esc(b.deepWaterTile || "")}" placeholder="InvisibleFloorSpace" />
+            <input type="color" class="color-mini" data-tc-tile="${esc(b.deepWaterTile || "InvisibleFloorSpace")}" value="${esc(tilePreviewColor(b.deepWaterTile || "InvisibleFloorSpace"))}" title="Цвет тайла под глубокой водой" />
+          </div>
+        </div>
       </div>
+
+      ${renderLayerCardHtml("biome")}
 
       <div class="section">
         <div class="section-title">
@@ -2441,15 +2787,75 @@
       </div>
 
       <div class="section">
-        <div class="section-title">Привязка enum → прототип (world_gen_configs.yml)</div>
-        ${(app.meta?.enumBiomes || []).map((eb) => `
-          <div class="field" style="display:grid;grid-template-columns:110px 1fr;align-items:center;gap:6px;margin-bottom:4px">
-            <span style="font-size:11px;color:#b7c4d3">${BIOME_LABELS[eb] || eb}</span>
+        <div class="section-title">
+          <span>Слоты / enum (${enumBiomes.length}) и привязки (${boundEnums.length})</span>
+        </div>
+        <p class="hint">Базовые 15 слотов используются климатическим генератором; <b>пользовательские слоты</b> (byteId 16..254) сразу появляются в палитре кисти биомов и легенде.</p>
+        ${boundEnums.length === 0 ? `<p class="hint subtle">Нет активных привязок.</p>` : ""}
+        ${boundEnums.map((eb) => {
+          const cs = findCustomSlot(eb);
+          return `
+          <div class="binding-row">
+            <span style="font-size:11px;color:${cs ? "#ffd394" : "#b7c4d3"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${eb}${cs ? ` (byteId=${cs.byteId})` : ""}">${cs ? "★ " : ""}${esc(getSlotLabel(eb))}</span>
             <select class="select" data-bmap="${eb}">
-              ${biomes.map((item) => `<option value="${esc(item.id)}" ${app.config.biomes[eb] === item.id ? "selected" : ""}>${esc(item.id)}</option>`).join("")}
+              ${biomes.map((item) => `<option value="${esc(item.id)}" ${app.config.biomes[eb] === item.id ? "selected" : ""}>${esc(biomeDisplayName(item))} (${esc(item.id)})</option>`).join("")}
             </select>
+            <button class="btn btn-xs btn-danger" data-del-bmap="${eb}" type="button" title="Убрать привязку ${eb}">✕</button>
+          </div>`;
+        }).join("")}
+        ${unboundEnums.length > 0 ? `
+          <div class="binding-row" style="margin-top:8px;padding-top:6px;border-top:1px solid var(--border)">
+            <select id="newBindEnum" class="select">
+              ${unboundEnums.map((eb) => `<option value="${eb}">${esc(getSlotLabel(eb))}</option>`).join("")}
+            </select>
+            <select id="newBindBiome" class="select">
+              ${biomes.map((item) => `<option value="${esc(item.id)}" ${item.id === b.id ? "selected" : ""}>${esc(biomeDisplayName(item))}</option>`).join("")}
+            </select>
+            <button class="btn btn-xs btn-primary" id="btnAddBinding" type="button" title="Добавить привязку">+</button>
           </div>
-        `).join("")}
+        ` : ""}
+        <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
+          <div class="field-label"><span>Пользовательские слоты (enum)</span><code>${(app.customBiomeSlots || []).length}</code></div>
+          ${(app.customBiomeSlots || []).map((cs, ci) => `
+            <div class="tile-color-row">
+              <input type="color" class="color-mini" data-cs-col="${ci}" value="${esc(cs.hex || "#5be39d")}" title="Цвет слота в PNG biome_map" />
+              <input type="text" data-cs-lbl="${ci}" value="${esc(cs.label || "")}" placeholder="Название слота" />
+              <span style="font-family:var(--mono);font-size:10px;color:var(--muted)" title="${esc(cs.id)}">#${cs.byteId}</span>
+              <button class="btn btn-xs btn-danger" data-cs-del="${ci}" type="button" title="Удалить слот ${esc(cs.id)}">✕</button>
+            </div>
+          `).join("")}
+          <div class="tile-color-row" style="margin-top:6px">
+            <input type="color" class="color-mini" id="newSlotColor" value="#c85be3" title="Цвет нового слота" />
+            <input type="text" id="newSlotLabel" placeholder="Новый слот (напр. Вулкан)" />
+            <span style="font-size:10px;color:var(--muted)">enum</span>
+            <button class="btn btn-xs btn-primary" id="btnAddSlot" type="button" title="Создать новый слот">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">
+          <span>Цвета тайлов (палитра превью)</span>
+        </div>
+        <p class="hint">В режиме <b>«Тайлы SS14»</b> цвет задаётся таблицей (не случайно). Здесь можно переопределить цвет любого тайла.</p>
+        ${allTileIds.map((tid) => {
+          const isCustom = !!(app.tileColors && app.tileColors[tid]);
+          const col = tilePreviewColor(tid);
+          return `
+            <div class="tile-color-row">
+              <input type="color" class="color-mini" data-tpal-pick="${esc(tid)}" value="${esc(col)}" />
+              <span style="font-family:var(--mono);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${isCustom ? "#ffd394" : "#b7c4d3"}" title="${esc(tid)}">${esc(tid)}</span>
+              <input type="text" data-tpal-hex="${esc(tid)}" value="${esc(col)}" style="font-family:var(--mono);font-size:10.5px" />
+              <button class="btn btn-xs ${isCustom ? "btn-danger" : ""}" data-tpal-reset="${esc(tid)}" type="button" title="Сбросить/удалить" ${isCustom ? "" : "disabled"}>↺</button>
+            </div>
+          `;
+        }).join("")}
+        <div class="tile-color-row" style="margin-top:8px;padding-top:6px;border-top:1px solid var(--border)">
+          <input type="color" class="color-mini" id="newTileColorPick" value="#7fb069" />
+          <input type="text" id="newTileColorId" placeholder="ID тайла (напр. FloorMarble)" />
+          <span style="font-size:10px;color:var(--muted)">новый</span>
+          <button class="btn btn-xs btn-primary" id="btnAddTileColor" type="button">+</button>
+        </div>
       </div>
     `;
 
@@ -2461,9 +2867,14 @@
     });
 
     $("btnAddBiome").onclick = () => {
-      const id = `BiomeCustom${biomes.length + 1}`;
+      const n = biomes.length + 1;
+      const id = `BiomeCustom${n}`;
+      const freeEnum = enumBiomes.find((eb) => !(eb in (app.config.biomes || {})));
+      const palettePick = ["#5be39d", "#e8a848", "#56d4ff", "#c586ff", "#ff7a98", "#8be05a"][n % 6];
       biomes.push({
         id,
+        displayName: `Новый биом #${n}`,
+        colorHex: palettePick,
         tile: "FloorPlanetGrass",
         variantTile: null,
         variantChance: 0.25,
@@ -2476,20 +2887,98 @@
         beachLayers: null,
         features: []
       });
+      if (freeEnum) {
+        app.config.biomes[freeEnum] = id;
+        showToast(`Создан «Новый биом #${n}» и привязан к слоту ${BIOME_LABELS[freeEnum] || freeEnum}.`, "ok", 2800);
+      } else {
+        showToast(`Создан «Новый биом #${n}». Выберите слот генератора в его карточке.`, "ok", 2800);
+      }
       app.selectedBiomeIdx = biomes.length - 1;
-      setDirty(true);
+      setDirty(true, "Создание биома");
       renderBiomesTab();
+      updateLegend();
+      scheduleRender(80);
     };
 
     $("btnDelBiome").onclick = () => {
       if (biomes.length <= 1) return;
-      if (!confirm(`Удалить биом ${b.id}?`)) return;
+      if (!confirm(`Удалить биом «${biomeDisplayName(b)}» (${b.id})?`)) return;
+      const removedId = b.id;
+      for (const k of Object.keys(app.config.biomes || {})) {
+        if (app.config.biomes[k] === removedId) delete app.config.biomes[k];
+      }
       biomes.splice(app.selectedBiomeIdx, 1);
       app.selectedBiomeIdx = Math.max(0, app.selectedBiomeIdx - 1);
-      setDirty(true);
+      setDirty(true, "Удаление биома");
       renderBiomesTab();
+      updateLegend();
       scheduleRender(80);
     };
+
+    const nameInp = host.querySelector('[data-tx="displayName"]');
+    if (nameInp) {
+      nameInp.addEventListener("input", () => {
+        b.displayName = nameInp.value;
+        const activeBtn = host.querySelector(`.biome-btn[data-bidx="${app.selectedBiomeIdx}"] span:last-child`);
+        if (activeBtn) activeBtn.textContent = biomeDisplayName(b);
+        setDirty(true, "Название биома", `bname:${b.id}`);
+        updateLegend();
+      });
+    }
+
+    const colPick = $("biomeColorPick");
+    const colHex = $("biomeColorHex");
+    const applyBiomeColor = (hex) => {
+      if (!/^#[0-9a-fA-F]{3,6}$/.test(hex.trim())) return;
+      b.colorHex = hex.trim();
+      colPick.value = hex.trim();
+      colHex.value = hex.trim();
+      const sw = host.querySelector(`.biome-btn[data-bidx="${app.selectedBiomeIdx}"] .swatch`);
+      if (sw) sw.style.background = hex.trim();
+      setDirty(true, "Цвет биома", `bcol:${b.id}`);
+      updateLegend();
+      scheduleRender(40);
+    };
+    if (colPick) colPick.addEventListener("input", () => applyBiomeColor(colPick.value));
+    if (colHex) colHex.addEventListener("input", () => applyBiomeColor(colHex.value));
+    if ($("btnResetBiomeColor")) {
+      $("btnResetBiomeColor").onclick = () => {
+        b.colorHex = null;
+        const def = guessBiomeColor(b);
+        colPick.value = def;
+        colHex.value = def;
+        setDirty(true, "Сброс цвета биома");
+        renderBiomesTab();
+        updateLegend();
+        scheduleRender(40);
+      };
+    }
+
+    if ($("biomeQuickSlot")) {
+      $("biomeQuickSlot").addEventListener("change", (e) => {
+        const chosen = e.target.value;
+        for (const k of Object.keys(app.config.biomes || {})) {
+          if (app.config.biomes[k] === b.id && k !== chosen) delete app.config.biomes[k];
+        }
+        if (chosen) app.config.biomes[chosen] = b.id;
+        setDirty(true, "Привязка биома к слоту");
+        renderBiomesTab();
+        updateLegend();
+        scheduleRender(60);
+      });
+    }
+
+    host.querySelectorAll("[data-tc-tile]").forEach((inp) => {
+      const tid = inp.dataset.tcTile;
+      if (!tid) return;
+      inp.addEventListener("input", () => {
+        app.tileColors = app.tileColors || {};
+        app.tileColors[tid] = inp.value;
+        setDirty(true, `Цвет тайла ${tid}`, `tcol:${tid}`);
+        updateLegend();
+        scheduleRender(40);
+      });
+    });
 
     const idInp = host.querySelector('[data-tx="id"]');
     idInp.addEventListener("input", () => {
@@ -2553,9 +3042,17 @@
         makeBinding(card, '[data-tvk="tile"]', tv, "tile", { onChange: updTileVarHint });
         makeBinding(card, '[data-tvk="chance"]', tv, "chance", { isFloat: true, onChange: updTileVarHint });
       });
-    } else {
+    } else if (b.variantTile) {
       makeBinding(host, '[data-tx="variantTile"]', b, "variantTile", { nullable: true, onChange: updTileVarHint });
       bindSliderPair(host, "variantChance", b, "variantChance", { isInt: false, onChange: updTileVarHint });
+      if ($("btnDelLegacyVar")) {
+        $("btnDelLegacyVar").onclick = () => {
+          b.variantTile = null;
+          setDirty(true);
+          renderBiomesTab();
+          scheduleRender(80);
+        };
+      }
     }
     makeBinding(host, "#biomeTempBand", b, "temperatureBand");
     makeBinding(host, '[data-cb="isWater"]', b, "isWater", { isBool: true });
@@ -2635,10 +3132,145 @@
     host.querySelectorAll("[data-bmap]").forEach((sel) => {
       sel.addEventListener("change", () => {
         app.config.biomes[sel.dataset.bmap] = sel.value;
-        setDirty(true);
+        setDirty(true, "Изменение привязки биома");
+        renderBiomesTab();
+        updateLegend();
         scheduleRender(80);
       });
     });
+    host.querySelectorAll("[data-del-bmap]").forEach((btn) => {
+      btn.onclick = () => {
+        delete app.config.biomes[btn.dataset.delBmap];
+        setDirty(true, "Удаление привязки биома");
+        renderBiomesTab();
+        updateLegend();
+        scheduleRender(80);
+      };
+    });
+    if ($("btnAddBinding")) {
+      $("btnAddBinding").onclick = () => {
+        const eb = $("newBindEnum")?.value;
+        const pid = $("newBindBiome")?.value;
+        if (!eb || !pid) return;
+        app.config.biomes[eb] = pid;
+        setDirty(true, "Добавление привязки биома");
+        renderBiomesTab();
+        updateLegend();
+        scheduleRender(80);
+      };
+    }
+
+    if ($("btnAddSlot")) {
+      $("btnAddSlot").onclick = () => {
+        const lbl = ($("newSlotLabel")?.value || "").trim() || `Слот ${(app.customBiomeSlots || []).length + 1}`;
+        const hex = $("newSlotColor")?.value || "#c85be3";
+        app.customBiomeSlots = app.customBiomeSlots || [];
+        const used = new Set(app.customBiomeSlots.map((s) => s.byteId));
+        let nextByte = 16;
+        while (used.has(nextByte) && nextByte < 254) nextByte++;
+        if (nextByte >= 254) {
+          showToast("Достигнут лимит пользовательских слотов (238).", "error");
+          return;
+        }
+        const id = `Custom_${nextByte}`;
+        app.customBiomeSlots.push({ id, byteId: nextByte, label: lbl, hex });
+        if (b && b.id) app.config.biomes[id] = b.id;
+        setDirty(true, `Добавлен слот «${lbl}»`);
+        renderBiomesTab();
+        renderMapsTab();
+        updateLegend();
+        scheduleRender(80);
+        showToast(`Создан слот «${lbl}» (#${nextByte}) — уже доступен в кисти биомов!`, "ok", 2800);
+      };
+    }
+    host.querySelectorAll("[data-cs-col]").forEach((inp) => {
+      const idx = Number(inp.dataset.csCol);
+      inp.addEventListener("input", () => {
+        const cs = app.customBiomeSlots?.[idx];
+        if (!cs) return;
+        cs.hex = inp.value;
+        setDirty(true, `Цвет слота ${cs.label}`, `cscol:${cs.id}`);
+        renderMapsTab();
+        updateLegend();
+        scheduleRender(60);
+      });
+    });
+    host.querySelectorAll("[data-cs-lbl]").forEach((inp) => {
+      const idx = Number(inp.dataset.csLbl);
+      inp.addEventListener("input", () => {
+        const cs = app.customBiomeSlots?.[idx];
+        if (!cs) return;
+        cs.label = inp.value;
+        setDirty(true, `Название слота ${cs.id}`, `cslbl:${cs.id}`);
+        updateLegend();
+      });
+    });
+    host.querySelectorAll("[data-cs-del]").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.csDel);
+        const cs = app.customBiomeSlots?.[idx];
+        if (!cs) return;
+        if (!confirm(`Удалить слот «${cs.label || cs.id}» (#${cs.byteId})?`)) return;
+        delete app.config.biomes[cs.id];
+        app.customBiomeSlots.splice(idx, 1);
+        setDirty(true, `Удаление слота ${cs.label || cs.id}`);
+        renderBiomesTab();
+        renderMapsTab();
+        updateLegend();
+        scheduleRender(80);
+      };
+    });
+
+    host.querySelectorAll("[data-tpal-pick]").forEach((inp) => {
+      const tid = inp.dataset.tpalPick;
+      inp.addEventListener("input", () => {
+        app.tileColors = app.tileColors || {};
+        app.tileColors[tid] = inp.value;
+        const hexInp = host.querySelector(`[data-tpal-hex="${CSS.escape(tid)}"]`);
+        if (hexInp) hexInp.value = inp.value;
+        setDirty(true, `Цвет тайла ${tid}`, `tcol:${tid}`);
+        updateLegend();
+        scheduleRender(40);
+      });
+    });
+    host.querySelectorAll("[data-tpal-hex]").forEach((inp) => {
+      const tid = inp.dataset.tpalHex;
+      inp.addEventListener("input", () => {
+        if (!/^#[0-9a-fA-F]{3,6}$/.test(inp.value.trim())) return;
+        app.tileColors = app.tileColors || {};
+        app.tileColors[tid] = inp.value.trim();
+        const pk = host.querySelector(`[data-tpal-pick="${CSS.escape(tid)}"]`);
+        if (pk) pk.value = inp.value.trim();
+        setDirty(true, `Цвет тайла ${tid}`, `tcol:${tid}`);
+        updateLegend();
+        scheduleRender(40);
+      });
+    });
+    host.querySelectorAll("[data-tpal-reset]").forEach((btn) => {
+      btn.onclick = () => {
+        const tid = btn.dataset.tpalReset;
+        if (app.tileColors) delete app.tileColors[tid];
+        setDirty(true, `Сброс цвета тайла ${tid}`);
+        renderBiomesTab();
+        updateLegend();
+        scheduleRender(40);
+      };
+    });
+    if ($("btnAddTileColor")) {
+      $("btnAddTileColor").onclick = () => {
+        const tid = ($("newTileColorId")?.value || "").trim();
+        const col = $("newTileColorPick")?.value || "#7fb069";
+        if (!tid) return;
+        app.tileColors = app.tileColors || {};
+        app.tileColors[tid] = col;
+        setDirty(true, `Новый цвет тайла ${tid}`);
+        renderBiomesTab();
+        updateLegend();
+        scheduleRender(40);
+      };
+    }
+
+    bindLayerControls(host);
     applyCollapsibleSections(host, "biomes");
   }
 
@@ -3297,172 +3929,832 @@
     showToast(`Слой «${names[layer] || (isAmbientLayer(layer) ? "Эмбиент" : layer)}» сглажен (радиус ${rad}).`, "ok", 2200);
   }
 
-  function renderMapsTab() {
-    const host = $("tab-maps");
+  function getActiveTabKey() {
+    const active = document.querySelector(".tab.active");
+    return active?.dataset?.tab || "world";
+  }
+
+  function renderActiveSidebarTab() {
+    const key = getActiveTabKey();
+    if (key === "world") renderWorldTab();
+    else if (key === "biomes") renderBiomesTab();
+    else if (key === "rivers") renderRiversTab();
+    else if (key === "poi") renderPoiTab();
+  }
+
+  function layerStatusLine(layer) {
+    const meta = app.mapsMeta || {};
+    const info = meta[layer];
+    if (app.mapActive[layer] && app.mapCanvases[layer].width > 0) {
+      return `<span class="layer-status active">● ${app.mapCanvases[layer].width}×${app.mapCanvases[layer].height} px${info?.resourcePath ? ` (${esc(info.resourcePath)})` : " (не сохранено)"}</span>`;
+    }
+    return `<span class="layer-status">○ Не задана (процедурная)</span>`;
+  }
+
+  function renderLayerCardHtml(layer) {
     const c = app.config;
     const b = app.brush;
-    const meta = app.mapsMeta || {};
     const palette = app.meta?.biomePalette || [];
+    const actions = (l) => `
+      <div class="layer-actions">
+        <button class="btn btn-xs btn-primary" data-cap="${l}">Из генератора</button>
+        <button class="btn btn-xs" data-sm="${l}" ${app.mapActive[l] ? "" : "disabled"}>≈ Сгладить</button>
+        <label class="btn btn-xs file-btn">PNG<input type="file" accept="image/png,image/*" data-upl="${l}" /></label>
+        <button class="btn btn-xs" data-dl="${l}" ${app.mapActive[l] ? "" : "disabled"}>Скачать</button>
+        <button class="btn btn-xs btn-danger" data-clr="${l}">Очистить</button>
+      </div>`;
 
-    const statusLine = (layer) => {
-      const info = meta[layer];
-      if (app.mapActive[layer] && app.mapCanvases[layer].width > 0) {
-        return `<span class="layer-status active">● ${app.mapCanvases[layer].width}×${app.mapCanvases[layer].height} px${info?.resourcePath ? ` (${esc(info.resourcePath)})` : " (не сохранено)"}</span>`;
-      }
-      return `<span class="layer-status">○ Не задана (процедурная)</span>`;
-    };
-
-    host.innerHTML = `
+    if (layer === "continent") {
+      return `
       <div class="section">
-        <div class="section-title">
-          <span>Кисть (рисовать по карте)</span>
-          <button class="btn btn-xs" id="btnBrushUndo" title="Отменить последний штрих (Ctrl+Z)">↩ Отмена</button>
-        </div>
-        <div class="brush-grid">
-          <button class="btn btn-sm ${app.tool !== "brush" ? "btn-active" : ""}" id="btnBrushOff">🔍 Инспект</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "continent" && b.mode === "land" ? "btn-active" : ""}" data-bm="continent:land">⬤ Суша</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "continent" && b.mode === "ocean" ? "btn-active" : ""}" data-bm="continent:ocean">○ Океан</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "river" && b.mode === "paint" ? "btn-active" : ""}" data-bm="river:paint">〰 Река/озеро</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "river" && b.mode === "erase" ? "btn-active" : ""}" data-bm="river:erase">✕ Стер. воду</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "road" && b.mode === "paint" ? "btn-active" : ""}" data-bm="road:paint">═ Дорога</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "road" && b.mode === "erase" ? "btn-active" : ""}" data-bm="road:erase">✕ Стер. дор.</button>
-          <button class="btn btn-sm ${app.tool === "curve" && app.curve.layer === "river" ? "btn-active" : ""}" id="btnCurveRiver">〰 Кривая реки</button>
-          <button class="btn btn-sm ${app.tool === "curve" && app.curve.layer === "road" ? "btn-active" : ""}" id="btnCurveRoad">═ Кривая дор.</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "height" && b.mode === "raise" ? "btn-active" : ""}" data-bm="height:raise">▲ Выше</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "height" && b.mode === "lower" ? "btn-active" : ""}" data-bm="height:lower">▼ Ниже</button>
-          <button class="btn btn-sm ${app.tool === "brush" && b.layer === "height" && b.mode === "flatten" ? "btn-active" : ""}" data-bm="height:flatten">═ Ровно</button>
-        </div>
-        ${sliderHtml("Размер кисти", "px на 512", "brSize", b.size, 1, 110, 1)}
-        ${sliderHtml("Сила (высоты / кисть)", "strength", "brStr", b.strength, 0.05, 1, 0.05)}
-        ${sliderHtml("Радиус сглаживания", "px", "brSmRad", b.smoothRadius, 1, 8, 1)}
-        ${b.layer === "height" && b.mode === "flatten" ? sliderHtml("Целевая высота", "0..1", "brFlat", b.flatLevel, 0, 1, 0.02) : ""}
-        ${sliderHtml("Прозрачность слоя", "overlay", "brOp", b.overlayOpacity, 0, 0.9, 0.05)}
-        <div class="field-row" style="align-items:center;margin-top:4px">
-          <span class="hint" style="margin:0">Разрешение «Из генератора»:</span>
-          <select id="selCaptureSize" class="select">
-            ${[256, 512, 1024].map((sz) => `<option value="${sz}" ${app.captureSize === sz ? "selected" : ""}>${sz}×${sz}</option>`).join("")}
-          </select>
-        </div>
-        <div class="field-label" style="margin-top:6px"><span>Кисть сглаживания по слоям</span><code>раздельно</code></div>
-        <div class="brush-grid">
-          <button class="btn btn-xs ${app.tool === "brush" && b.mode === "smooth" && b.layer === "height" ? "btn-active" : ""}" data-bm="height:smooth">≈ Рельеф</button>
-          <button class="btn btn-xs ${app.tool === "brush" && b.mode === "smooth" && b.layer === "biome" ? "btn-active" : ""}" data-bm="biome:smooth">≈ Биомы</button>
-          <button class="btn btn-xs ${app.tool === "brush" && b.mode === "smooth" && b.layer === "river" ? "btn-active" : ""}" data-bm="river:smooth">≈ Вода</button>
-          <button class="btn btn-xs ${app.tool === "brush" && b.mode === "smooth" && b.layer === "road" ? "btn-active" : ""}" data-bm="road:smooth">≈ Дороги</button>
-          <button class="btn btn-xs ${app.tool === "brush" && b.mode === "smooth" && b.layer === "continent" ? "btn-active" : ""}" data-bm="continent:smooth">≈ Берег</button>
-        </div>
-        <p class="hint">ЛКМ — рисовать | <b>Shift+ЛКМ / ПКМ / СКМ</b> — двигать карту | Колесо — масштаб | <code>Ctrl+Z</code> — отмена. Нажмите <b>«Сохранить в репо»</b>, чтобы записать PNG и пути в YAML.</p>
-      </div>
-
-      ${app.tool === "curve" ? `
-      <div class="section" style="border-color:var(--amber-dim)">
-        <div class="section-title">
-          <span>Кривая: ${app.curve.layer === "river" ? "Река" : "Дорога"}</span>
-          <button class="btn btn-xs" id="btnCurveRand">🎲 Изгиб</button>
-        </div>
-        <p class="hint">${!app.curve.p0 ? "Кликните точку <b>1 (начало)</b> на карте." : !app.curve.p3 ? "Кликните точку <b>2 (конец)</b> на карте." : "Перетаскивайте точки <b>1 / 2</b> и оранжевые ручки <b>C1 / C2</b>. Нажмите <b>Enter</b> или кнопку ниже, чтобы перенести на слой."}</p>
-        <div class="field-row">
-          ${sliderHtml("Ширина нач. (т.)", "start", "cvWS", app.curve.widthStart, 2, 32, 0.5)}
-          ${sliderHtml("Ширина кон. (т.)", "end", "cvWE", app.curve.widthEnd, 2, 32, 0.5)}
-        </div>
-        ${sliderHtml("Извилистость (т.)", "waveAmp", "cvWA", app.curve.waveAmp, 0, 120, 1)}
-        <div class="field-row">
-          ${sliderHtml("Число волн", "freq", "cvWF", app.curve.waveFreq, 0, 8, 0.25)}
-          ${sliderHtml("Сдвиг фазы", "phase", "cvWP", app.curve.wavePhase, -3.14, 3.14, 0.1)}
-        </div>
+        <div class="section-title">Маска суши (кисть / PNG)</div>
+        ${layerStatusLine("continent")}
+        ${actions("continent")}
         <div class="layer-actions">
-          <button class="btn btn-sm btn-primary" id="btnCurveApply" ${app.curve.p3 ? "" : "disabled"}>✓ Перенести на слой</button>
-          <button class="btn btn-sm" id="btnCurveReset">Сбросить точки</button>
-          <button class="btn btn-sm btn-danger" id="btnCurveCancel">✕ Выход</button>
-        </div>
-      </div>
-      ` : ""}
-
-      <div class="section">
-        <div class="section-title">1. Маска суши (continentMask)</div>
-        ${statusLine("continent")}
-        <div class="layer-actions">
-          <button class="btn btn-xs btn-primary" data-cap="continent">Из генератора</button>
-          <button class="btn btn-xs" data-sm="continent" ${app.mapActive.continent ? "" : "disabled"}>≈ Сгладить</button>
-          <label class="btn btn-xs file-btn">Загрузить PNG<input type="file" accept="image/png,image/*" data-upl="continent" /></label>
-          <button class="btn btn-xs" data-dl="continent" ${app.mapActive.continent ? "" : "disabled"}>Скачать</button>
-          <button class="btn btn-xs btn-danger" data-clr="continent">Очистить</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "continent" && b.mode === "land" ? "btn-active" : ""}" data-bm="continent:land">⬤ Суша</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "continent" && b.mode === "ocean" ? "btn-active" : ""}" data-bm="continent:ocean">○ Океан</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "continent" && b.mode === "smooth" ? "btn-active" : ""}" data-bm="continent:smooth">≈ Кисть</button>
         </div>
         ${sliderHtml("Порог суши", "continentMaskThreshold", "continentMaskThreshold", c.continentMaskThreshold ?? 0.5, 0.05, 0.95, 0.02)}
         ${sliderHtml("Шум края берега (т.)", "continentMaskEdgeWarp", "continentMaskEdgeWarp", c.continentMaskEdgeWarp ?? 10, 0, 48, 1)}
-      </div>
-
+      </div>`;
+    }
+    if (layer === "height") {
+      return `
       <div class="section">
-        <div class="section-title">2. Карта высот (heightmap)</div>
-        ${statusLine("height")}
+        <div class="section-title">Карта высот (кисть / PNG)</div>
+        ${layerStatusLine("height")}
+        ${actions("height")}
         <div class="layer-actions">
-          <button class="btn btn-xs btn-primary" data-cap="height">Из генератора</button>
-          <button class="btn btn-xs" data-sm="height" ${app.mapActive.height ? "" : "disabled"}>≈ Сгладить</button>
-          <label class="btn btn-xs file-btn">Загрузить PNG<input type="file" accept="image/png,image/*" data-upl="height" /></label>
-          <button class="btn btn-xs" data-dl="height" ${app.mapActive.height ? "" : "disabled"}>Скачать</button>
-          <button class="btn btn-xs btn-danger" data-clr="height">Очистить</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "height" && b.mode === "raise" ? "btn-active" : ""}" data-bm="height:raise">▲ Выше</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "height" && b.mode === "lower" ? "btn-active" : ""}" data-bm="height:lower">▼ Ниже</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "height" && b.mode === "flatten" ? "btn-active" : ""}" data-bm="height:flatten">═ Ровно</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "height" && b.mode === "smooth" ? "btn-active" : ""}" data-bm="height:smooth">≈ Кисть</button>
         </div>
         ${sliderHtml("Сила влияния высот", "heightmapBlend", "heightmapBlend", c.heightmapBlend ?? 0.85, 0, 1, 0.05)}
-      </div>
-
+      </div>`;
+    }
+    if (layer === "biome") {
+      return `
       <div class="section">
-        <div class="section-title">3. Карта биомов (biomeMap)</div>
-        ${statusLine("biome")}
+        <div class="section-title">Карта биомов (кисть / PNG)</div>
+        ${layerStatusLine("biome")}
         ${checkHtml("Использовать карту биомов", "biomeMapEnabled", "biomeMapEnabled", c.biomeMapEnabled ?? true)}
-        <div class="layer-actions">
-          <button class="btn btn-xs btn-primary" data-cap="biome">Из генератора</button>
-          <button class="btn btn-xs" data-sm="biome" ${app.mapActive.biome ? "" : "disabled"}>≈ Сгладить</button>
-          <label class="btn btn-xs file-btn">Загрузить PNG<input type="file" accept="image/png,image/*" data-upl="biome" /></label>
-          <button class="btn btn-xs" data-dl="biome" ${app.mapActive.biome ? "" : "disabled"}>Скачать</button>
-          <button class="btn btn-xs btn-danger" data-clr="biome">Очистить</button>
-        </div>
+        ${actions("biome")}
         <div class="field-label" style="margin-top:6px"><span>Палитра кисти биомов</span><code>клик = кисть</code></div>
         <div class="palette-grid">
           <button class="pal-btn ${app.tool === "brush" && b.layer === "biome" && b.mode === "erase" ? "active" : ""}" data-pal="erase">
             <span class="swatch" style="background:repeating-linear-gradient(45deg,#333 0 4px,#555 4px 8px)"></span>Ластик (авто)
           </button>
-          ${palette.map((p) => `
-            <button class="pal-btn ${app.tool === "brush" && b.layer === "biome" && b.mode === "biome" && b.biomeHex === p.hex ? "active" : ""}" data-pal="${p.hex}">
-              <span class="swatch" style="background:${p.hex}"></span>${esc(p.label)}
-            </button>
-          `).join("")}
+          ${palette.map((p) => {
+            const dispCol = biomeColorByEnum(p.biome);
+            const dispLbl = biomeNameByEnum(p.biome);
+            return `<button class="pal-btn ${app.tool === "brush" && b.layer === "biome" && b.mode === "biome" && b.biomeHex === p.hex ? "active" : ""}" data-pal="${p.hex}" title="${esc(dispLbl)} (PNG: ${p.hex})"><span class="swatch" style="background:${dispCol}"></span>${esc(dispLbl)}</button>`;
+          }).join("")}
+          ${(app.customBiomeSlots || []).map((cs) => {
+            const dispCol = biomeColorByEnum(cs.id);
+            const dispLbl = cs.label || biomeNameByEnum(cs.id);
+            return `<button class="pal-btn ${app.tool === "brush" && b.layer === "biome" && b.mode === "biome" && b.biomeHex === cs.hex ? "active" : ""}" data-pal="${esc(cs.hex)}" title="★ ${esc(dispLbl)} (#${cs.byteId}, PNG: ${cs.hex})"><span class="swatch" style="background:${dispCol}"></span>★ ${esc(dispLbl)}</button>`;
+          }).join("")}
         </div>
-      </div>
-
+      </div>`;
+    }
+    if (layer === "river") {
+      return `
       <div class="section">
-        <div class="section-title">4. Карта водных преград (реки и озёра)</div>
-        ${statusLine("river")}
-        ${checkHtml("Использовать карту водных преград", "riverMaskEnabled", "riverMaskEnabled", c.riverMaskEnabled ?? true)}
-        ${checkHtml("Процедурные реки", "enableRivers", "mapEnableRivers", c.enableRivers ?? true)}
+        <div class="section-title">Маска воды (реки и озёра)</div>
+        ${layerStatusLine("river")}
+        ${checkHtml("Использовать маску воды", "riverMaskEnabled", "riverMaskEnabled", c.riverMaskEnabled ?? true)}
+        ${actions("river")}
         <div class="layer-actions">
-          <button class="btn btn-xs btn-primary" data-cap="river">Из генератора</button>
-          <button class="btn btn-xs" data-sm="river" ${app.mapActive.river ? "" : "disabled"}>≈ Сгладить</button>
-          <label class="btn btn-xs file-btn">Загрузить PNG<input type="file" accept="image/png,image/*" data-upl="river" /></label>
-          <button class="btn btn-xs" data-dl="river" ${app.mapActive.river ? "" : "disabled"}>Скачать</button>
-          <button class="btn btn-xs btn-danger" data-clr="river">Очистить</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "river" && b.mode === "paint" ? "btn-active" : ""}" data-bm="river:paint">〰 Вода</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "river" && b.mode === "erase" ? "btn-active" : ""}" data-bm="river:erase">✕ Стереть</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "river" && b.mode === "smooth" ? "btn-active" : ""}" data-bm="river:smooth">≈ Кисть</button>
+          <button class="btn btn-xs ${app.tool === "curve" && app.curve.layer === "river" ? "btn-active" : ""}" data-curve-start="river">〰 Кривая</button>
         </div>
         ${sliderHtml("Порог воды", "riverMaskThreshold", "riverMaskThreshold", c.riverMaskThreshold ?? 0.5, 0.05, 0.95, 0.02)}
-        <p class="hint">Белая кисть = вода (русла рек и пятна озёр на одном слое). Общие берега, мелководье, глубокая вода и выход в море строятся автоматически и плавно сглаживаются!</p>
-      </div>
-
+        <p class="hint">Белая кисть = вода (русла рек и пятна озёр на одном слое).</p>
+      </div>`;
+    }
+    if (layer === "road") {
+      return `
       <div class="section">
-        <div class="section-title">5. Маска дорог (roadMask)</div>
-        ${statusLine("road")}
+        <div class="section-title">Маска дорог (кисть / PNG)</div>
+        ${layerStatusLine("road")}
         ${checkHtml("Использовать маску дорог", "roadMaskEnabled", "roadMaskEnabled", c.roadMaskEnabled ?? true)}
         ${checkHtml("Авто-мосты через воду", "paintedRoadAutoBridges", "paintedRoadAutoBridges", c.paintedRoadAutoBridges ?? true)}
-        ${checkHtml("Процедурные дороги", "enableRoads", "mapEnableRoads", c.enableRoads ?? true)}
+        ${actions("road")}
         <div class="layer-actions">
-          <button class="btn btn-xs btn-primary" data-cap="road">Из генератора</button>
-          <button class="btn btn-xs" data-sm="road" ${app.mapActive.road ? "" : "disabled"}>≈ Сгладить</button>
-          <label class="btn btn-xs file-btn">Загрузить PNG<input type="file" accept="image/png,image/*" data-upl="road" /></label>
-          <button class="btn btn-xs" data-dl="road" ${app.mapActive.road ? "" : "disabled"}>Скачать</button>
-          <button class="btn btn-xs btn-danger" data-clr="road">Очистить</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "road" && b.mode === "paint" ? "btn-active" : ""}" data-bm="road:paint">═ Дорога</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "road" && b.mode === "erase" ? "btn-active" : ""}" data-bm="road:erase">✕ Стереть</button>
+          <button class="btn btn-xs ${app.tool === "brush" && b.layer === "road" && b.mode === "smooth" ? "btn-active" : ""}" data-bm="road:smooth">≈ Кисть</button>
+          <button class="btn btn-xs ${app.tool === "curve" && app.curve.layer === "road" ? "btn-active" : ""}" data-curve-start="road">═ Кривая</button>
         </div>
         ${sliderHtml("Порог дороги", "roadMaskThreshold", "roadMaskThreshold", c.roadMaskThreshold ?? 0.5, 0.05, 0.95, 0.02)}
-        <p class="hint">При пересечении рек, озёр или берега нарисованная дорога автоматически превращается в мост с перилами и углами.</p>
+      </div>`;
+    }
+    return "";
+  }
+
+  function bindLayerControls(host) {
+    if (!host) return;
+    const c = app.config;
+    host.querySelectorAll("[data-bm]").forEach((btn) => {
+      btn.onclick = () => {
+        const val = btn.dataset.bm;
+        const idx = val.lastIndexOf(":");
+        activateBrush(val.slice(0, idx), val.slice(idx + 1));
+      };
+    });
+    host.querySelectorAll("[data-curve-start]").forEach((btn) => {
+      btn.onclick = () => startCurveTool(btn.dataset.curveStart);
+    });
+    host.querySelectorAll("[data-pal]").forEach((btn) => {
+      btn.onclick = () => {
+        const v = btn.dataset.pal;
+        if (v === "erase") activateBrush("biome", "erase");
+        else activateBrush("biome", "biome", { biomeHex: v });
+      };
+    });
+    bindSliderPair(host, "continentMaskThreshold", c, "continentMaskThreshold", { isInt: false });
+    bindSliderPair(host, "continentMaskEdgeWarp", c, "continentMaskEdgeWarp", { isInt: false });
+    bindSliderPair(host, "heightmapBlend", c, "heightmapBlend", { isInt: false });
+    bindSliderPair(host, "riverMaskThreshold", c, "riverMaskThreshold", { isInt: false });
+    bindSliderPair(host, "roadMaskThreshold", c, "roadMaskThreshold", { isInt: false });
+    makeBinding(host, '[data-cb="biomeMapEnabled"]', c, "biomeMapEnabled", { isBool: true });
+    makeBinding(host, '[data-cb="riverMaskEnabled"]', c, "riverMaskEnabled", { isBool: true });
+    makeBinding(host, '[data-cb="roadMaskEnabled"]', c, "roadMaskEnabled", { isBool: true });
+    makeBinding(host, '[data-cb="paintedRoadAutoBridges"]', c, "paintedRoadAutoBridges", { isBool: true });
+
+    host.querySelectorAll("[data-cap]").forEach((btn) => {
+      btn.onclick = () => captureProceduralLayer(btn.dataset.cap, app.captureSize || 512);
+    });
+    host.querySelectorAll("[data-sm]").forEach((btn) => {
+      btn.onclick = () => smoothWholeLayer(btn.dataset.sm);
+    });
+    host.querySelectorAll("[data-dl]").forEach((btn) => {
+      btn.onclick = () => downloadMapLayer(btn.dataset.dl);
+    });
+    host.querySelectorAll("[data-clr]").forEach((btn) => {
+      btn.onclick = () => clearMapLayer(btn.dataset.clr);
+    });
+    host.querySelectorAll("[data-upl]").forEach((inp) => {
+      inp.onchange = (e) => uploadMapFile(inp.dataset.upl, e.target.files?.[0]);
+    });
+  }
+
+  function renderBrushPanel() {
+    const panel = $("brushPanel");
+    if (!panel) return;
+    if (app.tool !== "brush" && app.tool !== "curve") {
+      panel.classList.add("hidden");
+      return;
+    }
+    const b = app.brush;
+    panel.classList.remove("hidden");
+    if (app.tool === "curve") {
+      panel.innerHTML = `
+        <div class="section-title">
+          <span>Кривая: ${app.curve.layer === "river" ? "Вода" : "Дорога"}</span>
+          <div style="display:flex;gap:4px">
+            <button class="btn btn-xs" id="btnCurveRand">🎲</button>
+            <button class="btn btn-xs" id="btnCurveCancel">✕</button>
+          </div>
+        </div>
+        <p class="hint">${!app.curve.p0 ? "Кликните точку 1 (начало)." : !app.curve.p3 ? "Кликните точку 2 (конец)." : "Тяните 1 / 2 и C1 / C2. Enter — перенести."}</p>
+        <div class="field-row">
+          ${sliderHtml("Шир. нач.", "start", "cvWS", app.curve.widthStart, 2, 32, 0.5)}
+          ${sliderHtml("Шир. кон.", "end", "cvWE", app.curve.widthEnd, 2, 32, 0.5)}
+        </div>
+        ${sliderHtml("Извилистость (т.)", "waveAmp", "cvWA", app.curve.waveAmp, 0, 120, 1)}
+        <div class="field-row">
+          ${sliderHtml("Волн", "freq", "cvWF", app.curve.waveFreq, 0, 8, 0.25)}
+          ${sliderHtml("Фаза", "phase", "cvWP", app.curve.wavePhase, -3.14, 3.14, 0.1)}
+        </div>
+        <div class="layer-actions">
+          <button class="btn btn-xs btn-primary" id="btnCurveApply" ${app.curve.p3 ? "" : "disabled"}>✓ Перенести</button>
+          <button class="btn btn-xs" id="btnCurveReset">Сброс</button>
+        </div>`;
+      bindSliderPair(panel, "cvWS", app.curve, "widthStart", { isInt: false, onChange: () => drawViewport() });
+      bindSliderPair(panel, "cvWE", app.curve, "widthEnd", { isInt: false, onChange: () => drawViewport() });
+      bindSliderPair(panel, "cvWA", app.curve, "waveAmp", { isInt: false, onChange: () => drawViewport() });
+      bindSliderPair(panel, "cvWF", app.curve, "waveFreq", { isInt: false, onChange: () => drawViewport() });
+      bindSliderPair(panel, "cvWP", app.curve, "wavePhase", { isInt: false, onChange: () => drawViewport() });
+      $("btnCurveRand").onclick = () => {
+        app.curve.wavePhase = Number((Math.random() * Math.PI * 2 - Math.PI).toFixed(2));
+        if (app.curve.p0 && app.curve.p3) {
+          const dx = app.curve.p3.x - app.curve.p0.x;
+          const dy = app.curve.p3.y - app.curve.p0.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len;
+          const bow = (Math.random() * 0.55 - 0.275) * len;
+          app.curve.p1 = { x: app.curve.p0.x + dx * 0.33 + nx * bow, y: app.curve.p0.y + dy * 0.33 + ny * bow };
+          app.curve.p2 = { x: app.curve.p0.x + dx * 0.67 - nx * bow, y: app.curve.p0.y + dy * 0.67 - ny * bow };
+        }
+        renderBrushPanel();
+        drawViewport();
+      };
+      $("btnCurveApply").onclick = applyCurveToLayer;
+      $("btnCurveReset").onclick = () => startCurveTool(app.curve.layer);
+      $("btnCurveCancel").onclick = () => setTool("inspect");
+      return;
+    }
+
+    const ambCfg = isAmbientLayer(b.layer) ? getAmbientLayerCfg(ambientIdOf(b.layer)) : null;
+    const title = ambCfg ? `Кисть: ${ambCfg.name || ambCfg.id}` : `Кисть: ${{ continent: "Суша", height: "Рельеф", biome: "Биомы", river: "Вода", road: "Дороги" }[b.layer] || b.layer}`;
+    panel.innerHTML = `
+      <div class="section-title">
+        <span>${esc(title)}</span>
+        <div style="display:flex;gap:4px">
+          <button class="btn btn-xs" id="btnBrushUndo" title="Ctrl+Z">↩</button>
+          <button class="btn btn-xs" id="btnBrushOff">✕</button>
+        </div>
+      </div>
+      <div class="brush-grid">
+        <button class="btn btn-xs ${b.layer === "continent" && b.mode === "land" ? "btn-active" : ""}" data-bm="continent:land">⬤ Суша</button>
+        <button class="btn btn-xs ${b.layer === "continent" && b.mode === "ocean" ? "btn-active" : ""}" data-bm="continent:ocean">○ Океан</button>
+        <button class="btn btn-xs ${b.layer === "river" && b.mode === "paint" ? "btn-active" : ""}" data-bm="river:paint">〰 Вода</button>
+        <button class="btn btn-xs ${b.layer === "road" && b.mode === "paint" ? "btn-active" : ""}" data-bm="road:paint">═ Дорога</button>
+        <button class="btn btn-xs ${b.layer === "height" && b.mode === "raise" ? "btn-active" : ""}" data-bm="height:raise">▲ Выше</button>
+        <button class="btn btn-xs ${b.layer === "height" && b.mode === "lower" ? "btn-active" : ""}" data-bm="height:lower">▼ Ниже</button>
+        <button class="btn btn-xs ${b.layer === "height" && b.mode === "flatten" ? "btn-active" : ""}" data-bm="height:flatten">═ Ровно</button>
+        <button class="btn btn-xs ${b.mode === "erase" ? "btn-active" : ""}" data-bm="${esc(b.layer)}:erase">✕ Ластик</button>
+        <button class="btn btn-xs ${b.mode === "smooth" ? "btn-active" : ""}" data-bm="${esc(b.layer)}:smooth">≈ Сглад.</button>
+      </div>
+      ${sliderHtml("Размер", "px", "brSize", b.size, 1, 110, 1)}
+      ${sliderHtml("Сила", "str", "brStr", b.strength, 0.05, 1, 0.05)}
+      ${b.mode === "smooth" ? sliderHtml("Радиус сгл.", "px", "brSmRad", b.smoothRadius, 1, 8, 1) : ""}
+      ${b.layer === "height" && b.mode === "flatten" ? sliderHtml("Высота", "0..1", "brFlat", b.flatLevel, 0, 1, 0.02) : ""}
+      ${sliderHtml("Прозрачность", "ov", "brOp", b.overlayOpacity, 0, 0.9, 0.05)}
+      <div class="field-row" style="align-items:center;margin-top:4px">
+        <span class="hint" style="margin:0">PNG из ген.:</span>
+        <select id="selCaptureSize" class="select">
+          ${[256, 512, 1024].map((sz) => `<option value="${sz}" ${app.captureSize === sz ? "selected" : ""}>${sz}×${sz}</option>`).join("")}
+        </select>
+      </div>`;
+    $("btnBrushUndo").onclick = undoBrush;
+    $("btnBrushOff").onclick = () => setTool("inspect");
+    panel.querySelectorAll("[data-bm]").forEach((btn) => {
+      btn.onclick = () => {
+        const val = btn.dataset.bm;
+        const idx = val.lastIndexOf(":");
+        activateBrush(val.slice(0, idx), val.slice(idx + 1));
+      };
+    });
+    bindSliderPair(panel, "brSize", b, "size", { isInt: true, onChange: () => drawViewport() });
+    bindSliderPair(panel, "brStr", b, "strength", { isInt: false });
+    if (panel.querySelector('[data-sr="brSmRad"]')) bindSliderPair(panel, "brSmRad", b, "smoothRadius", { isInt: true });
+    if (panel.querySelector('[data-sr="brFlat"]')) bindSliderPair(panel, "brFlat", b, "flatLevel", { isInt: false });
+    bindSliderPair(panel, "brOp", b, "overlayOpacity", { isInt: false, onChange: () => drawViewport() });
+    if ($("selCaptureSize")) $("selCaptureSize").onchange = (e) => { app.captureSize = parseInt(e.target.value, 10) || 512; };
+  }
+
+  function renderRoadNodesAndBridgesHtml() {
+    const c = app.config;
+    const sel = app.selectedItem;
+    return `
+            <div class="section">
+        <div class="section-title">
+          <span>Точки назначения дорог (${c.roadTargetPoints.length})</span>
+          ${c.roadTargetPoints.length ? `<button class="btn btn-xs btn-danger" id="btnClearRoadTargets">Очистить</button>` : ""}
+        </div>
+        ${c.roadTargetPoints.length === 0
+          ? `<p class="hint">Выберите «+ Точка дор.» и кликните на карте — затем свяжите нужные точки вручную (автосвязка отключена).</p>`
+          : c.roadTargetPoints.map((rt, i) => `
+            <div class="item-card" style="${sel?.kind === "roadTarget" && sel.index === i ? "border-color:var(--amber)" : ""}">
+              <div class="card-head">
+                <span style="cursor:pointer" data-pick-rt="${i}">◆ ${esc(rt.name || `Дорога #${i + 1}`)}</span>
+                <button class="btn btn-xs btn-danger" data-del-rt="${i}">✕</button>
+              </div>
+              <div class="hint">(${Math.round(rt.x)}, ${Math.round(rt.y)})</div>
+            </div>
+          `).join("")}
       </div>
 
       <div class="section">
+        <div class="section-title">
+          <span>Маркеры мостов (${c.bridgePoints.length})</span>
+          ${c.bridgePoints.length ? `<button class="btn btn-xs btn-danger" id="btnClearBridgePts">Очистить</button>` : ""}
+        </div>
+        ${c.bridgePoints.length === 0
+          ? `<p class="hint">Мосты строятся только на пересечении дорог с водой или в отмеченных точках «+ Мост». Авто-мосты можно кликнуть в режиме «Выбор».</p>`
+          : c.bridgePoints.map((bp, i) => `
+            <div class="item-card" style="${sel?.kind === "bridgePoint" && sel.index === i ? "border-color:#4de1d6" : ""}">
+              <div class="card-head">
+                <span style="cursor:pointer" data-pick-bp="${i}">🌉 ${esc(bp.name || `Мост #${i + 1}`)} [${bp.kind}]</span>
+                <button class="btn btn-xs btn-danger" data-del-bp="${i}">✕</button>
+              </div>
+              <div class="hint">(${Math.round(bp.x)}, ${Math.round(bp.y)})</div>
+            </div>
+          `).join("")}
+      </div>
+
+      ${(app.bridgeOverrides || []).length > 0 ? `
+      <div class="section">
+        <div class="section-title">
+          <span>Настроенные авто-мосты (${app.bridgeOverrides.length})</span>
+          <button class="btn btn-xs btn-danger" id="btnClearBrOverrides">Сбросить все</button>
+        </div>
+        ${app.bridgeOverrides.map((ov, i) => `
+          <div class="item-card" style="${ov.disabled ? "opacity:0.75;border-color:#ff6b6b" : "border-color:#56d4ff"}">
+            <div class="card-head">
+              <span>${ov.disabled ? "🚫 Скрыт" : "🔧"} (${Math.round(ov.x)}, ${Math.round(ov.y)})</span>
+              <button class="btn btn-xs" data-del-brov="${i}">${ov.disabled ? "↺ Вернуть" : "↺ Сброс"}</button>
+            </div>
+            <div class="hint">${ov.disabled ? "Отключён маппером" : `${ov.kind} | ${ov.orientation} | W=${ov.widthTiles || "авто"} | ${Math.round(ov.rotationDegrees || 0)}°`}</div>
+          </div>
+        `).join("")}
+      </div>
+      ` : ""}
+
+    `;
+  }
+
+  function bindRoadNodesAndBridges(host) {
+    if (!host) return;
+    const c = app.config;
+    if ($("btnClearRoadTargets")) $("btnClearRoadTargets").onclick = () => { c.roadTargetPoints = []; c.roadLinks = []; c.blockedRoadLinks = []; app.selectedItem = null; app.linkSourceKey = null; setDirty(true, "Очистка точек дорог"); renderRiversTab(); renderSelectionPanel(); scheduleRender(40); };
+    if ($("btnClearBridgePts")) $("btnClearBridgePts").onclick = () => { c.bridgePoints = []; app.selectedItem = null; setDirty(true, "Очистка маркеров мостов"); renderRiversTab(); renderSelectionPanel(); scheduleRender(40); };
+    if ($("btnClearBrOverrides")) $("btnClearBrOverrides").onclick = () => { app.bridgeOverrides = []; if (app.selectedItem?.kind === "autoBridge") app.selectedItem = null; setDirty(true, "Сброс всех авто-мостов"); renderRiversTab(); renderSelectionPanel(); scheduleRender(30); };
+    host.querySelectorAll("[data-del-brov]").forEach((b) => b.onclick = () => {
+      app.bridgeOverrides.splice(Number(b.dataset.delBrov), 1);
+      setDirty(true, "Восстановление авто-моста");
+      renderRiversTab();
+      renderSelectionPanel();
+      scheduleRender(30);
+    });
+    host.querySelectorAll("[data-pick-rt]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "roadTarget", index: Number(el.dataset.pickRt) }; renderSelectionPanel(); renderRiversTab(); drawViewport(); });
+    host.querySelectorAll("[data-pick-bp]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "bridgePoint", index: Number(el.dataset.pickBp) }; renderSelectionPanel(); renderRiversTab(); drawViewport(); });
+    host.querySelectorAll("[data-del-rt]").forEach((b) => b.onclick = () => {
+      const idx = Number(b.dataset.delRt);
+      const removed = c.roadTargetPoints[idx];
+      if (removed) cleanupLinksForKey(getRoadTargetKey(removed, idx));
+      c.roadTargetPoints.splice(idx, 1);
+      app.selectedItem = null;
+      app.linkSourceKey = null;
+      setDirty(true, "Удаление точки дороги");
+      renderRiversTab();
+      renderSelectionPanel();
+      scheduleRender(40);
+    });
+    host.querySelectorAll("[data-del-bp]").forEach((b) => b.onclick = () => {
+      c.bridgePoints.splice(Number(b.dataset.delBp), 1);
+      app.selectedItem = null;
+      setDirty(true, "Удаление маркера моста");
+      renderRiversTab();
+      renderSelectionPanel();
+      scheduleRender(40);
+    });
+  }
+
+  function renderSelectionPanel() {
+    const panel = $("propPanel");
+    const titleEl = $("propPanelTitle");
+    const actionsEl = $("propPanelHeadActions");
+    const bodyEl = $("propPanelBody");
+    if (!panel || !bodyEl || !app.config) return;
+
+    const sel = app.selectedItem;
+    let selObj = null;
+    const c = app.config;
+    if (sel) {
+      if (sel.kind === "static") selObj = c.staticZones?.[sel.index];
+      else if (sel.kind === "exclusion") selObj = c.riverExclusionZones?.[sel.index];
+      else if (sel.kind === "roadTarget") selObj = c.roadTargetPoints?.[sel.index];
+      else if (sel.kind === "bridgePoint") selObj = c.bridgePoints?.[sel.index];
+      else if (sel.kind === "autoBridge") selObj = getSelectedBridgeOverlay();
+      if (!selObj) app.selectedItem = null;
+    }
+
+    if (!selObj || !$("historyDrawer")?.classList.contains("hidden")) {
+      panel.classList.add("hidden");
+      return;
+    }
+
+    $("inspector")?.classList.add("hidden");
+    panel.classList.remove("hidden");
+    const kindNames = {
+      static: "Статик-зона",
+      exclusion: "Отступ реки",
+      roadTarget: "Точка дороги",
+      bridgePoint: "Маркер моста",
+      autoBridge: "Авто-мост"
+    };
+    titleEl.textContent = kindNames[sel.kind] || "Свойства";
+    const brOv = sel.kind === "autoBridge" ? findBridgeOverride(selObj) : null;
+    actionsEl.innerHTML = `
+      ${sel.kind === "autoBridge" && brOv ? `<button class="btn btn-xs" id="btnResetAutoBridge" title="Сбросить к авто-генерации">↺</button>` : ""}
+      <button class="btn btn-xs btn-danger" id="btnDelSelected" title="Удалить (Delete)">🗑</button>
+      <button class="btn btn-xs" id="btnClosePropPanel" title="Снять выделение">✕</button>`;
+
+    bodyEl.innerHTML = `      ${selObj ? (() => {
+        const selRoadKey = getSelectedRoadKey();
+        const allNodes = getAllRoadNodes();
+        const nodeLabelByKey = new Map(allNodes.map((n) => [n.key, n.label]));
+        const connectedEdges = selRoadKey
+          ? (app.overlays?.roadEdges || []).filter((e) => e.fromKey === selRoadKey || e.toKey === selRoadKey)
+          : [];
+        const blockedForNode = selRoadKey
+          ? (c.blockedRoadLinks || []).filter((bl) => bl.from === selRoadKey || bl.to === selRoadKey)
+          : [];
+        const otherNodes = selRoadKey ? allNodes.filter((n) => n.key !== selRoadKey) : [];
+        const brOv = sel.kind === "autoBridge" ? findBridgeOverride(selObj) : null;
+        const brSpanLen = sel.kind === "autoBridge"
+          ? (selObj.horiz ? (selObj.maxX - selObj.minX + 1) : (selObj.maxY - selObj.minY + 1))
+          : 0;
+        const brCurW = sel.kind === "autoBridge"
+          ? (selObj.widthTiles || (selObj.horiz ? (selObj.maxY - selObj.minY + 1) : (selObj.maxX - selObj.minX + 1)))
+          : 0;
+        const brRot = sel.kind === "autoBridge"
+          ? Math.round((brOv ? brOv.rotationDegrees : (selObj.rotationDeg || 0)) * 10) / 10
+          : Math.round((selObj.rotationDegrees || 0) * 10) / 10;
+        const brArchAuto = !brOv || brOv.archOffsetTiles === null || brOv.archOffsetTiles === undefined;
+        const brArchVal = brArchAuto ? Number(selObj.arch || 0) : Number(brOv.archOffsetTiles);
+        return `
+      <div class="prop-inner">
+        <div class="section-title">
+          <span>Выбрано: ${sel.kind === "static" ? "Статик-зона" : sel.kind === "exclusion" ? "Отступ реки" : sel.kind === "coverage" ? "Зона покрытия" : sel.kind === "roadTarget" ? "Точка дороги" : sel.kind === "riverAnchor" ? "Якорь реки" : sel.kind === "autoBridge" ? "Авто-мост" : "Точка моста"}</span>
+          <div style="display:flex;gap:4px">
+            ${sel.kind === "autoBridge" && brOv ? `<button class="btn btn-xs" id="btnResetAutoBridge" title="Сбросить к авто-генерации">↺ Сбросить</button>` : ""}
+            <button class="btn btn-xs btn-danger" id="btnDelSelected">🗑 Удалить</button>
+          </div>
+        </div>
+        ${sel.kind === "autoBridge" ? `
+          <div class="hint" style="margin-bottom:6px">Центр: (${Math.round(selObj.origX ?? selObj.cx)}, ${Math.round(selObj.origY ?? selObj.cy)}) · Размер: ${brCurW}×${brSpanLen} т. · Авто: ${esc(selObj.kind)}</div>
+          <div class="field-row">
+            <div class="field"><div class="field-label"><span>Материал</span></div>
+              <select id="selAutoBrKind" class="select" style="width:100%">
+                <option value="Auto" ${(!brOv || brOv.kind === "Auto") ? "selected" : ""}>Авто (${esc(selObj.kind)})</option>
+                <option value="Wood" ${brOv?.kind === "Wood" ? "selected" : ""}>Деревянный</option>
+                <option value="Stone" ${brOv?.kind === "Stone" ? "selected" : ""}>Каменный</option>
+              </select>
+            </div>
+            <div class="field"><div class="field-label"><span>Ориентация</span></div>
+              <select id="selAutoBrOrient" class="select" style="width:100%">
+                <option value="Auto" ${(!brOv || brOv.orientation === "Auto") ? "selected" : ""}>Авто (${selObj.horiz ? "Гориз." : "Верт."})</option>
+                <option value="Horizontal" ${brOv?.orientation === "Horizontal" ? "selected" : ""}>Горизонтальный (В-З)</option>
+                <option value="Vertical" ${brOv?.orientation === "Vertical" ? "selected" : ""}>Вертикальный (С-Ю)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field" style="margin-top:5px">
+            <div class="field-label"><span>Ширина (т., 0 = авто)</span><span>${brOv?.widthTiles || 0}</span></div>
+            <div style="display:grid;grid-template-columns:1fr 62px;gap:6px;align-items:center">
+              <input type="range" id="selAutoBrWRng" min="0" max="24" step="1" value="${brOv?.widthTiles || 0}" />
+              <input type="number" id="selAutoBrW" min="0" max="24" step="1" value="${brOv?.widthTiles || 0}" />
+            </div>
+          </div>
+          <div class="field" style="margin-top:5px">
+            <label class="check-row" style="margin-bottom:3px"><span>Авто-изгиб центра</span><input type="checkbox" id="selAutoBrArchAuto" ${brArchAuto ? "checked" : ""} /></label>
+            <div style="display:grid;grid-template-columns:1fr 62px;gap:6px;align-items:center;${brArchAuto ? "opacity:0.45;pointer-events:none" : ""}">
+              <input type="range" id="selAutoBrArchRng" min="-12" max="12" step="0.5" value="${brArchVal}" />
+              <input type="number" id="selAutoBrArch" min="-12" max="12" step="0.5" value="${brArchVal}" />
+            </div>
+          </div>
+          <div class="field" style="margin-top:5px">
+            <div class="field-label"><span>Поворот (°)</span><span>${brRot}°</span></div>
+            <div style="display:grid;grid-template-columns:1fr 62px auto;gap:5px;align-items:center">
+              <input type="range" id="selRotRng" min="-180" max="180" step="1" value="${brRot}" />
+              <input type="number" id="selRotNum" min="-180" max="180" step="1" value="${brRot}" />
+              <button class="btn btn-xs" id="btnRotZero" title="Сбросить на 0°">0°</button>
+            </div>
+            <div style="display:flex;gap:4px;margin-top:4px">
+              <button class="btn btn-xs" data-rot-set="-45">-45°</button>
+              <button class="btn btn-xs" data-rot-set="0">0°</button>
+              <button class="btn btn-xs" data-rot-set="45">45°</button>
+              <button class="btn btn-xs" data-rot-set="90">90°</button>
+            </div>
+          </div>
+          <p class="hint" style="margin-top:5px">Тяните голубую ручку <b>↻</b> над мостом для поворота (<code>Shift</code> — шаг 15°). <code>Delete</code> скрывает мост.</p>
+        ` : sel.kind === "riverAnchor" ? `
+          <div class="hint">${esc(selObj.groupId)} • ${esc(selObj.role)} (${Math.round(selObj.x)}, ${Math.round(selObj.y)}) — перетаскивайте мышью.</div>
+        ` : `
+          <div class="field"><div class="field-label"><span>Название</span></div><input type="text" id="selName" value="${esc(selObj.name || "")}" /></div>
+        `}
+        ${(sel.kind === "static" || sel.kind === "exclusion" || sel.kind === "coverage") ? `
+          <div class="field-row">
+            <div class="field"><div class="field-label"><span>Форма</span></div>
+              <select id="selShape" class="select" style="width:100%">
+                <option value="Rect" ${selObj.shape !== "Ellipse" ? "selected" : ""}>Прямоугольник</option>
+                <option value="Ellipse" ${selObj.shape === "Ellipse" ? "selected" : ""}>Эллипс</option>
+              </select>
+            </div>
+            <div class="hint" style="align-self:end">${Math.round(selObj.maxX - selObj.minX)}×${Math.round(selObj.maxY - selObj.minY)} т.</div>
+          </div>
+          <div class="field" style="margin-top:5px">
+            <div class="field-label"><span>Поворот (°)</span><span>${Math.round((selObj.rotationDegrees || 0) * 10) / 10}°</span></div>
+            <div style="display:grid;grid-template-columns:1fr 62px auto;gap:5px;align-items:center">
+              <input type="range" id="selRotRng" min="-180" max="180" step="1" value="${Math.round(selObj.rotationDegrees || 0)}" />
+              <input type="number" id="selRotNum" min="-180" max="180" step="1" value="${Math.round(selObj.rotationDegrees || 0)}" />
+              <button class="btn btn-xs" id="btnRotZero" title="Сбросить на 0°">0°</button>
+            </div>
+          </div>
+          ${sel.kind === "static" ? `<label class="check-row" style="margin-top:4px"><span>Соединять дорогами</span><input type="checkbox" id="selHub" ${selObj.registerHub ? "checked" : ""} /></label>` : ""}
+          ${sel.kind === "coverage" ? `
+            <div class="field" style="margin-top:5px"><div class="field-label"><span>ID прототипа</span></div><input type="text" id="selCovProto" value="${esc(selObj.prototypeId || "")}" /></div>
+            <div class="field-row">
+              <div class="field"><div class="field-label"><span>Радиус (т.)</span></div><input type="number" id="selCovRad" min="2" max="200" step="1" value="${selObj.radius}" /></div>
+              <div class="field"><div class="field-label"><span>Плотность</span></div><input type="number" id="selCovOv" min="0.45" max="1.6" step="0.05" value="${selObj.overlapFactor}" /></div>
+            </div>
+            <label class="check-row"><span>Избегать воды</span><input type="checkbox" id="selCovAvoidW" ${selObj.avoidWater ? "checked" : ""} /></label>
+          ` : ""}
+          <p class="hint" style="margin-top:4px">Тяните за центр для перемещения, за белые квадратики — растянуть, за <b>↻</b> — повернуть (<code>Shift</code> = 15°).</p>
+        ` : ""}
+        ${sel.kind === "roadTarget" ? `
+          <div class="hint">Координаты: (${Math.round(selObj.x)}, ${Math.round(selObj.y)}) — тяните точку мышью для перемещения.</div>
+        ` : ""}
+        ${sel.kind === "bridgePoint" ? `
+          <div class="field"><div class="field-label"><span>Тип моста</span></div>
+            <select id="selBridgeKind" class="select" style="width:100%">
+              <option value="Auto" ${selObj.kind === "Auto" ? "selected" : ""}>Авто</option>
+              <option value="Wood" ${selObj.kind === "Wood" ? "selected" : ""}>Деревянный</option>
+              <option value="Stone" ${selObj.kind === "Stone" ? "selected" : ""}>Каменный</option>
+            </select>
+          </div>
+        ` : ""}
+        ${selRoadKey ? `
+          <div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--border)">
+            <div class="field-label"><span>Связи дорог (${connectedEdges.length})</span></div>
+            ${!c.enableRoads ? `<p class="hint" style="color:#ff9b9b">⚠ Включите «Дороги» во вкладке «Реки и мосты», чтобы увидеть дороги на карте.</p>` : ""}
+            <div class="layer-actions" style="margin-bottom:5px">
+              <button class="btn btn-xs ${app.linkSourceKey === selRoadKey ? "btn-active" : "btn-primary"}" id="btnStartLink">
+                ${app.linkSourceKey === selRoadKey ? "✕ Отмена связи" : "🔗 Связать на карте"}
+              </button>
+            </div>
+            ${otherNodes.length > 0 ? `
+              <div style="display:grid;grid-template-columns:1fr auto;gap:5px;margin-bottom:6px">
+                <select id="selLinkTarget" class="select">
+                  ${otherNodes.map((n) => `<option value="${esc(n.key)}">${esc(n.label)}</option>`).join("")}
+                </select>
+                <button class="btn btn-xs" id="btnAddLinkDropdown">+ Связать</button>
+              </div>
+            ` : ""}
+            ${connectedEdges.length === 0
+              ? `<p class="hint">Нет активных связей.</p>`
+              : connectedEdges.map((e) => {
+                const otherKey = e.fromKey === selRoadKey ? e.toKey : e.fromKey;
+                const otherLbl = nodeLabelByKey.get(otherKey) || otherKey || "Авто-точка";
+                const canBreak = !!otherKey;
+                return `
+                  <div class="item-card" style="padding:4px 6px;margin-bottom:4px">
+                    <div class="card-head">
+                      <span style="font-size:11px">${e.manual ? "🟡 Ручн." : "🔵 Авто"} → ${esc(otherLbl)}</span>
+                      ${canBreak ? `<button class="btn btn-xs btn-danger" data-break-link="${esc(otherKey)}">✂ Разорвать</button>` : ""}
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            ${blockedForNode.length > 0 ? `
+              <div class="field-label" style="margin-top:6px"><span>Разорванные (${blockedForNode.length})</span></div>
+              ${blockedForNode.map((bl) => {
+                const otherKey = bl.from === selRoadKey ? bl.to : bl.from;
+                const otherLbl = nodeLabelByKey.get(otherKey) || otherKey;
+                return `
+                  <div class="item-card" style="padding:4px 6px;margin-bottom:4px;opacity:0.8">
+                    <div class="card-head">
+                      <span style="font-size:11px">⛔ ${esc(otherLbl)}</span>
+                      <button class="btn btn-xs" data-restore-link="${esc(otherKey)}">↺ Вернуть</button>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            ` : ""}
+          </div>
+        ` : ""}
+      </div>`;
+      })() : ""}`;
+    // Remove duplicate inner header title from reused block (already shown in #propPanel header)
+    const innerTitle = bodyEl.querySelector(".section-title");
+    if (innerTitle) innerTitle.remove();
+
+    const host = bodyEl;
+    if ($("btnClosePropPanel")) {
+      $("btnClosePropPanel").onclick = () => {
+        app.selectedItem = null;
+        app.linkSourceKey = null;
+        panel.classList.add("hidden");
+        drawViewport();
+      };
+    }
+        if (selObj && $("btnDelSelected")) {
+      $("btnDelSelected").onclick = () => deleteSelectedItem();
+      if (sel.kind === "autoBridge") {
+        if ($("btnResetAutoBridge")) {
+          $("btnResetAutoBridge").onclick = () => {
+            removeBridgeOverride(selObj);
+            setDirty(true, "Сброс настроек моста");
+            renderSelectionPanel(); renderActiveSidebarTab();
+            scheduleRender(25);
+          };
+        }
+        const applyBrRot = (deg, liveOnly = false) => {
+          const val = normalizeDeg(deg);
+          const ov = ensureBridgeOverride(selObj);
+          ov.rotationDegrees = val;
+          selObj.rotationDeg = val;
+          if ($("selRotRng")) $("selRotRng").value = val;
+          if ($("selRotNum")) $("selRotNum").value = val;
+          setDirty(true, "Поворот моста", "br_rot");
+          drawViewport();
+          if (!liveOnly) scheduleRender(30);
+        };
+        if ($("selRotRng")) $("selRotRng").oninput = (e) => applyBrRot(parseFloat(e.target.value) || 0, false);
+        if ($("selRotNum")) $("selRotNum").oninput = (e) => applyBrRot(parseFloat(e.target.value) || 0, false);
+        if ($("btnRotZero")) $("btnRotZero").onclick = () => applyBrRot(0, false);
+        host.querySelectorAll("[data-rot-set]").forEach((b) => { b.onclick = () => applyBrRot(parseFloat(b.dataset.rotSet) || 0, false); });
+        if ($("selAutoBrKind")) {
+          $("selAutoBrKind").onchange = (e) => {
+            const ov = ensureBridgeOverride(selObj);
+            ov.kind = e.target.value;
+            setDirty(true, "Материал моста");
+            renderSelectionPanel(); renderActiveSidebarTab();
+            scheduleRender(25);
+          };
+        }
+        if ($("selAutoBrOrient")) {
+          $("selAutoBrOrient").onchange = (e) => {
+            const ov = ensureBridgeOverride(selObj);
+            ov.orientation = e.target.value;
+            setDirty(true, "Ориентация моста");
+            renderSelectionPanel(); renderActiveSidebarTab();
+            scheduleRender(25);
+          };
+        }
+        const applyBrW = (w) => {
+          const ov = ensureBridgeOverride(selObj);
+          const val = Math.max(0, Math.min(24, Math.round(Number(w) || 0)));
+          ov.widthTiles = val;
+          if ($("selAutoBrWRng")) $("selAutoBrWRng").value = val;
+          if ($("selAutoBrW")) $("selAutoBrW").value = val;
+          setDirty(true, "Ширина моста", "br_w");
+          scheduleRender(40);
+        };
+        if ($("selAutoBrWRng")) $("selAutoBrWRng").oninput = (e) => applyBrW(e.target.value);
+        if ($("selAutoBrW")) $("selAutoBrW").oninput = (e) => applyBrW(e.target.value);
+        if ($("selAutoBrArchAuto")) {
+          $("selAutoBrArchAuto").onchange = (e) => {
+            const ov = ensureBridgeOverride(selObj);
+            ov.archOffsetTiles = e.target.checked ? null : (Number($("selAutoBrArch")?.value) || 0);
+            setDirty(true, "Изгиб моста");
+            renderSelectionPanel(); renderActiveSidebarTab();
+            scheduleRender(25);
+          };
+        }
+        const applyBrArch = (v) => {
+          const ov = ensureBridgeOverride(selObj);
+          const val = Math.max(-12, Math.min(12, parseFloat(v) || 0));
+          ov.archOffsetTiles = val;
+          if ($("selAutoBrArchRng")) $("selAutoBrArchRng").value = val;
+          if ($("selAutoBrArch")) $("selAutoBrArch").value = val;
+          setDirty(true, "Изгиб моста", "br_arch");
+          scheduleRender(40);
+        };
+        if ($("selAutoBrArchRng")) $("selAutoBrArchRng").oninput = (e) => applyBrArch(e.target.value);
+        if ($("selAutoBrArch")) $("selAutoBrArch").oninput = (e) => applyBrArch(e.target.value);
+      } else {
+        if ($("selName")) {
+          $("selName").oninput = (e) => {
+            selObj.name = e.target.value;
+            setDirty(true);
+            drawViewport();
+            scheduleRender(120);
+          };
+        }
+        if ((sel.kind === "static" || sel.kind === "exclusion" || sel.kind === "coverage") && $("selRotRng")) {
+          const applyZRot = (deg) => {
+            const val = normalizeDeg(deg);
+            selObj.rotationDegrees = val;
+            if ($("selRotRng")) $("selRotRng").value = val;
+            if ($("selRotNum")) $("selRotNum").value = val;
+            setDirty(true, "Поворот зоны", "z_rot");
+            drawViewport();
+            scheduleRender(45);
+          };
+          $("selRotRng").oninput = (e) => applyZRot(parseFloat(e.target.value) || 0);
+          if ($("selRotNum")) $("selRotNum").oninput = (e) => applyZRot(parseFloat(e.target.value) || 0);
+          if ($("btnRotZero")) $("btnRotZero").onclick = () => applyZRot(0);
+        }
+      }
+      if ($("selShape")) {
+        $("selShape").onchange = (e) => {
+          selObj.shape = e.target.value;
+          setDirty(true);
+          renderSelectionPanel(); renderActiveSidebarTab();
+          scheduleRender(30);
+        };
+      }
+      if ($("selHub")) {
+        $("selHub").onchange = (e) => {
+          selObj.registerHub = !!e.target.checked;
+          setDirty(true);
+          renderSelectionPanel(); renderActiveSidebarTab();
+          scheduleRender(30);
+        };
+      }
+      if ($("selCovProto")) {
+        $("selCovProto").oninput = (e) => { selObj.prototypeId = e.target.value; setDirty(true, "Правка зоны покрытия", "cov_proto"); scheduleRender(80); };
+      }
+      if ($("selCovRad")) {
+        $("selCovRad").oninput = (e) => { selObj.radius = Math.max(2, parseFloat(e.target.value) || 16); setDirty(true, "Радиус покрытия", "cov_rad"); drawViewport(); scheduleRender(80); };
+      }
+      if ($("selCovOv")) {
+        $("selCovOv").oninput = (e) => { selObj.overlapFactor = Math.max(0.45, Math.min(1.6, parseFloat(e.target.value) || 0.92)); setDirty(true, "Плотность покрытия", "cov_ov"); drawViewport(); scheduleRender(80); };
+      }
+      if ($("selCovAvoidW")) {
+        $("selCovAvoidW").onchange = (e) => { selObj.avoidWater = !!e.target.checked; setDirty(true, "Вода в зоне покрытия"); scheduleRender(30); };
+      }
+      if ($("selBridgeKind")) {
+        $("selBridgeKind").onchange = (e) => {
+          selObj.kind = e.target.value;
+          setDirty(true);
+          scheduleRender(30);
+        };
+      }
+      const selRoadKey = getSelectedRoadKey();
+      if (selRoadKey && $("btnStartLink")) {
+        $("btnStartLink").onclick = () => {
+          if (app.linkSourceKey === selRoadKey) {
+            app.linkSourceKey = null;
+          } else {
+            app.linkSourceKey = selRoadKey;
+            if (app.tool !== "select") app.tool = "select";
+          }
+          setTool("select");
+          drawViewport();
+        };
+      }
+      if (selRoadKey && $("btnAddLinkDropdown")) {
+        $("btnAddLinkDropdown").onclick = () => {
+          const targetKey = $("selLinkTarget").value;
+          if (targetKey) addRoadLink(selRoadKey, targetKey);
+        };
+      }
+      host.querySelectorAll("[data-break-link]").forEach((btn) => {
+        btn.onclick = () => breakRoadLink(selRoadKey, btn.dataset.breakLink);
+      });
+      host.querySelectorAll("[data-restore-link]").forEach((btn) => {
+        btn.onclick = () => restoreBlockedLink(selRoadKey, btn.dataset.restoreLink);
+      });
+    }
+
+  }
+
+  function renderMapsTab() {
+    renderActiveSidebarTab();
+    renderBrushPanel();
+    renderSelectionPanel();
+  }
+
+  function renderPoiTab() {
+    const host = $("tab-poi");
+    const c = app.config;
+    const b = app.brush;
+    const sel = app.selectedItem;
+    c.staticZones = c.staticZones || [];
+    c.riverExclusionZones = c.riverExclusionZones || [];
+    c.ambientLayers = c.ambientLayers || [];
+    c.spawnCurves = c.spawnCurves || [];
+    c.fixedPois = c.fixedPois || [];
+    c.randomPois = c.randomPois || [];
+
+    host.innerHTML = `
+            <div class="section">
+        <div class="section-title">
+          <span>Статик-зоны (${c.staticZones.length})</span>
+          ${c.staticZones.length ? `<button class="btn btn-xs btn-danger" id="btnClearBoxes">Очистить</button>` : ""}
+        </div>
+        ${c.staticZones.length === 0
+          ? `<p class="hint">Выберите «+ Статик» (прямоугольник или эллипс) и проведите по карте.</p>`
+          : c.staticZones.map((sb, i) => `
+            <div class="item-card" style="${sel?.kind === "static" && sel.index === i ? "border-color:var(--amber)" : ""}">
+              <div class="card-head">
+                <span style="cursor:pointer" data-pick-static="${i}">${sb.shape === "Ellipse" ? "⬭" : "▭"} ${esc(sb.name || `Зона #${i + 1}`)} (${Math.round(sb.maxX - sb.minX)}×${Math.round(sb.maxY - sb.minY)})</span>
+                <button class="btn btn-xs btn-danger" data-del-box="${i}">✕</button>
+              </div>
+              <div class="hint">(${Math.round(sb.minX)}, ${Math.round(sb.minY)}) → (${Math.round(sb.maxX)}, ${Math.round(sb.maxY)}) ${sb.registerHub ? "• RoadHub" : ""}</div>
+            </div>
+          `).join("")}
+      </div>
+
+      <div class="section">
+        <div class="section-title">
+          <span>Зоны отступа рек (${c.riverExclusionZones.length})</span>
+          ${c.riverExclusionZones.length ? `<button class="btn btn-xs btn-danger" id="btnClearExcl">Очистить</button>` : ""}
+        </div>
+        ${c.riverExclusionZones.length === 0
+          ? `<p class="hint">Выберите «+ Отступ реки», чтобы вручную задать область обхода для рек и озёр.</p>`
+          : c.riverExclusionZones.map((ez, i) => `
+            <div class="item-card" style="${sel?.kind === "exclusion" && sel.index === i ? "border-color:#ff6b6b" : ""}">
+              <div class="card-head">
+                <span style="cursor:pointer" data-pick-excl="${i}">${ez.shape === "Ellipse" ? "⬭" : "▭"} ${esc(ez.name || `Отступ #${i + 1}`)} (${Math.round(ez.maxX - ez.minX)}×${Math.round(ez.maxY - ez.minY)})</span>
+                <button class="btn btn-xs btn-danger" data-del-excl="${i}">✕</button>
+              </div>
+              <div class="hint">(${Math.round(ez.minX)}, ${Math.round(ez.minY)}) → (${Math.round(ez.maxX)}, ${Math.round(ez.maxY)})</div>
+            </div>
+          `).join("")}
+      </div>
+
+            <div class="section">
         <div class="section-title">
           <span>6. Карты эмбиента (музыка / эффекты)</span>
           <button class="btn btn-xs btn-primary" id="btnAddAmbientLayer">+ Слой</button>
@@ -3616,49 +4908,79 @@
           ${locOnly.length === 0 ? `<p class="hint subtle">Линий локаций пока нет.</p>` : locOnly.map(renderCurveCard).join("")}
         </div>`;
       })()}
+            <div class="section">
+        <div class="section-title">
+          <span>POI пресеты (poi_presets.yml)</span>
+          <button class="btn btn-xs" id="btnAddPreset">+ Пресет</button>
+        </div>
+        ${app.poiPresets.length === 0
+          ? `<p class="hint">Список пуст. Можно добавить пресет здания/города и сохранить в <code>poi_presets.yml</code>.</p>`
+          : app.poiPresets.map((p, i) => `
+            <div class="item-card" data-pi="${i}">
+              <div class="card-head">
+                <span>${esc(p.id)}</span>
+                <button class="btn btn-xs btn-danger" data-del-preset="${i}">✕</button>
+              </div>
+              <div class="field"><div class="field-label"><span>ID</span></div><input type="text" data-pk="id" value="${esc(p.id)}" /></div>
+              <div class="field"><div class="field-label"><span>mapPath</span></div><input type="text" data-pk="mapPath" value="${esc(p.mapPath)}" /></div>
+              <div class="field-row-3">
+                <div class="field"><div class="field-label"><span>radius</span></div><input type="number" data-pk="footprintRadius" value="${p.footprintRadius}" /></div>
+                <div class="field"><div class="field-label"><span>exclPad</span></div><input type="number" data-pk="riverExclusionPadding" value="${p.riverExclusionPadding}" /></div>
+                <div class="field"><div class="field-label"><span>spacing</span></div><input type="number" data-pk="minSpacing" value="${p.minSpacing}" /></div>
+              </div>
+              <div style="display:flex;gap:10px;font-size:11px;margin-top:4px">
+                <label><input type="checkbox" data-pk="markAsStatic" ${p.markAsStatic ? "checked" : ""} /> Static</label>
+                <label><input type="checkbox" data-pk="registerAsRoadHub" ${p.registerAsRoadHub ? "checked" : ""} /> RoadHub</label>
+                <label><input type="checkbox" data-pk="allowWater" ${p.allowWater ? "checked" : ""} /> Water</label>
+              </div>
+            </div>
+          `).join("")}
+      </div>
+
+      <div class="section">
+        <div class="section-title">
+          <span>Fixed POIs (${c.fixedPois.length})</span>
+          <button class="btn btn-xs" id="btnAddFixed">+ Fixed</button>
+        </div>
+        ${c.fixedPois.map((fp, i) => `
+          <div class="item-card" data-fpi="${i}">
+            <div class="card-head">
+              <span>${esc(fp.preset || "—")}</span>
+              <button class="btn btn-xs btn-danger" data-del-fp="${i}">✕</button>
+            </div>
+            <div class="field"><input type="text" data-fpk="preset" value="${esc(fp.preset)}" placeholder="ID пресета" /></div>
+            <div class="field-row-3">
+              <input type="number" data-fpk="x" value="${fp.x}" placeholder="X" />
+              <input type="number" data-fpk="y" value="${fp.y}" placeholder="Y" />
+              <input type="number" data-fpk="rotationDegrees" step="90" value="${fp.rotationDegrees}" placeholder="°" />
+            </div>
+          </div>
+        `).join("")}
+      </div>
+
+      <div class="section">
+        <div class="section-title">
+          <span>Random POIs (${c.randomPois.length})</span>
+          <button class="btn btn-xs" id="btnAddRandom">+ Random</button>
+        </div>
+        ${c.randomPois.map((rp, i) => `
+          <div class="item-card" data-rpi="${i}">
+            <div class="card-head">
+              <span>${esc(rp.preset || "—")} ×${rp.count}</span>
+              <button class="btn btn-xs btn-danger" data-del-rp="${i}">✕</button>
+            </div>
+            <div class="field"><input type="text" data-rpk="preset" value="${esc(rp.preset)}" placeholder="ID пресета" /></div>
+            <div class="field-row-3">
+              <input type="number" data-rpk="count" min="1" value="${rp.count}" title="count" />
+              <input type="number" data-rpk="minDistanceFromOrigin" value="${rp.minDistanceFromOrigin}" title="minDist" />
+              <input type="number" data-rpk="maxDistanceFromOrigin" value="${rp.maxDistanceFromOrigin}" title="maxDist" />
+            </div>
+          </div>
+        `).join("")}
+      </div>
     `;
 
-    $("btnBrushUndo").onclick = undoBrush;
-    $("btnBrushOff").onclick = () => setTool("inspect");
-    $("btnCurveRiver").onclick = () => startCurveTool("river");
-    $("btnCurveRoad").onclick = () => startCurveTool("road");
-
-    if (app.tool === "curve") {
-      bindSliderPair(host, "cvWS", app.curve, "widthStart", { isInt: false, onChange: () => drawViewport() });
-      bindSliderPair(host, "cvWE", app.curve, "widthEnd", { isInt: false, onChange: () => drawViewport() });
-      bindSliderPair(host, "cvWA", app.curve, "waveAmp", { isInt: false, onChange: () => drawViewport() });
-      bindSliderPair(host, "cvWF", app.curve, "waveFreq", { isInt: false, onChange: () => drawViewport() });
-      bindSliderPair(host, "cvWP", app.curve, "wavePhase", { isInt: false, onChange: () => drawViewport() });
-      $("btnCurveRand").onclick = () => {
-        app.curve.wavePhase = Number((Math.random() * Math.PI * 2 - Math.PI).toFixed(2));
-        if (app.curve.p0 && app.curve.p3) {
-          const dx = app.curve.p3.x - app.curve.p0.x;
-          const dy = app.curve.p3.y - app.curve.p0.y;
-          const len = Math.hypot(dx, dy) || 1;
-          const nx = -dy / len, ny = dx / len;
-          const bow = (Math.random() * 0.55 - 0.275) * len;
-          app.curve.p1 = { x: app.curve.p0.x + dx * 0.33 + nx * bow, y: app.curve.p0.y + dy * 0.33 + ny * bow };
-          app.curve.p2 = { x: app.curve.p0.x + dx * 0.67 - nx * bow, y: app.curve.p0.y + dy * 0.67 - ny * bow };
-        }
-        renderMapsTab();
-        drawViewport();
-      };
-      $("btnCurveApply").onclick = applyCurveToLayer;
-      $("btnCurveReset").onclick = () => startCurveTool(app.curve.layer);
-      $("btnCurveCancel").onclick = () => setTool("inspect");
-    }
-
-    host.querySelectorAll("[data-bm]").forEach((btn) => {
-      btn.onclick = () => {
-        const val = btn.dataset.bm;
-        const idx = val.lastIndexOf(":");
-        const layer = val.slice(0, idx);
-        const mode = val.slice(idx + 1);
-        activateBrush(layer, mode);
-      };
-    });
-
-    if ($("btnAddAmbientLayer")) {
+        if ($("btnAddAmbientLayer")) {
       $("btnAddAmbientLayer").onclick = () => {
         c.ambientLayers = c.ambientLayers || [];
         const id = makeNodeId("amb");
@@ -3960,569 +5282,11 @@
       }
     });
 
-    host.querySelectorAll("[data-pal]").forEach((btn) => {
-      btn.onclick = () => {
-        const v = btn.dataset.pal;
-        if (v === "erase") activateBrush("biome", "erase");
-        else activateBrush("biome", "biome", { biomeHex: v });
-      };
-    });
 
-    bindSliderPair(host, "brSize", b, "size", { isInt: true, onChange: () => drawViewport() });
-    bindSliderPair(host, "brStr", b, "strength", { isInt: false });
-    bindSliderPair(host, "brSmRad", b, "smoothRadius", { isInt: true });
-    if (b.layer === "height" && b.mode === "flatten")
-      bindSliderPair(host, "brFlat", b, "flatLevel", { isInt: false });
-    bindSliderPair(host, "brOp", b, "overlayOpacity", { isInt: false, onChange: () => drawViewport() });
-    if ($("selCaptureSize")) $("selCaptureSize").onchange = (e) => { app.captureSize = parseInt(e.target.value, 10) || 512; };
-
-    bindSliderPair(host, "continentMaskThreshold", c, "continentMaskThreshold", { isInt: false });
-    bindSliderPair(host, "continentMaskEdgeWarp", c, "continentMaskEdgeWarp", { isInt: false });
-    bindSliderPair(host, "heightmapBlend", c, "heightmapBlend", { isInt: false });
-    bindSliderPair(host, "riverMaskThreshold", c, "riverMaskThreshold", { isInt: false });
-    bindSliderPair(host, "roadMaskThreshold", c, "roadMaskThreshold", { isInt: false });
-    makeBinding(host, '[data-cb="biomeMapEnabled"]', c, "biomeMapEnabled", { isBool: true });
-    makeBinding(host, '[data-cb="riverMaskEnabled"]', c, "riverMaskEnabled", { isBool: true });
-    makeBinding(host, '[data-cb="mapEnableRivers"]', c, "enableRivers", { isBool: true, onChange: () => renderRiversTab() });
-    makeBinding(host, '[data-cb="roadMaskEnabled"]', c, "roadMaskEnabled", { isBool: true });
-    makeBinding(host, '[data-cb="paintedRoadAutoBridges"]', c, "paintedRoadAutoBridges", { isBool: true });
-    makeBinding(host, '[data-cb="mapEnableRoads"]', c, "enableRoads", { isBool: true, onChange: () => renderRiversTab() });
-
-    host.querySelectorAll("[data-cap]").forEach((btn) => {
-      btn.onclick = () => captureProceduralLayer(btn.dataset.cap, app.captureSize || 512);
-    });
-    host.querySelectorAll("[data-sm]").forEach((btn) => {
-      btn.onclick = () => smoothWholeLayer(btn.dataset.sm);
-    });
-    host.querySelectorAll("[data-dl]").forEach((btn) => {
-      btn.onclick = () => downloadMapLayer(btn.dataset.dl);
-    });
-    host.querySelectorAll("[data-clr]").forEach((btn) => {
-      btn.onclick = () => clearMapLayer(btn.dataset.clr);
-    });
-    host.querySelectorAll("[data-upl]").forEach((inp) => {
-      inp.onchange = (e) => uploadMapFile(inp.dataset.upl, e.target.files?.[0]);
-    });
-    applyCollapsibleSections(host, "maps");
-  }
-
-  function renderPoiTab() {
-    const host = $("tab-poi");
-    const c = app.config;
-    c.staticZones = c.staticZones || [];
-    c.riverExclusionZones = c.riverExclusionZones || [];
-    c.coverageZones = c.coverageZones || [];
-    c.roadTargetPoints = c.roadTargetPoints || [];
-    c.bridgePoints = c.bridgePoints || [];
-    const d = app.anchorDraft;
-    const zd = app.zoneDraft;
-    const cd = app.coverageDraft;
-    const sel = app.selectedItem;
-    let selObj = null;
-    if (sel) {
-      if (sel.kind === "static") selObj = c.staticZones[sel.index];
-      else if (sel.kind === "exclusion") selObj = c.riverExclusionZones[sel.index];
-      else if (sel.kind === "coverage") selObj = c.coverageZones[sel.index];
-      else if (sel.kind === "roadTarget") selObj = c.roadTargetPoints[sel.index];
-      else if (sel.kind === "bridgePoint") selObj = c.bridgePoints[sel.index];
-      else if (sel.kind === "riverAnchor") selObj = app.riverAnchors[sel.index];
-      if (!selObj) app.selectedItem = null;
-    }
-
-    host.innerHTML = `
-      <div class="section">
-        <div class="section-title">Инструменты на карте</div>
-        <div class="brush-grid">
-          <button class="btn btn-sm ${app.tool === "inspect" ? "btn-active" : ""}" data-tool="inspect">🔍 Инспект</button>
-          <button class="btn btn-sm ${app.tool === "select" ? "btn-active" : ""}" data-tool="select">👆 Выбор</button>
-          <button class="btn btn-sm ${app.tool === "box" ? "btn-active" : ""}" data-tool="box">▭ + Статик</button>
-          <button class="btn btn-sm ${app.tool === "exclZone" ? "btn-active" : ""}" data-tool="exclZone">⊘ + Отступ реки</button>
-          <button class="btn btn-sm ${app.tool === "coverageZone" ? "btn-active" : ""}" data-tool="coverageZone">◉ + Покрытие</button>
-          <button class="btn btn-sm ${app.tool === "roadTarget" ? "btn-active" : ""}" data-tool="roadTarget">◆ + Точка дор.</button>
-          <button class="btn btn-sm ${app.tool === "bridgePoint" ? "btn-active" : ""}" data-tool="bridgePoint">🌉 + Мост</button>
-          <button class="btn btn-sm ${app.tool === "anchor" ? "btn-active" : ""}" data-tool="anchor">● + Якорь реки</button>
-        </div>
-        <p class="hint">Зоны, точки дорог, маркеры мостов и зоны покрытия сохраняются в <code>world_gen_configs.yml</code> по кнопке «Сохранить в репо» (<code>Ctrl+S</code>). Для редактирования — <b>«👆 Выбор»</b> (перемещение, растягивание за 8 углов, удаление по <b>Delete</b>).</p>
-
-        ${(app.tool === "box" || app.tool === "exclZone") ? `
-          <div class="field-row" style="margin-top:6px">
-            <div class="field"><div class="field-label"><span>Название зоны</span></div><input type="text" id="zdName" value="${esc(zd.name)}" placeholder="${app.tool === "box" ? "Город / Крепость" : "Отступ реки"}" /></div>
-            <div class="field"><div class="field-label"><span>Форма</span></div>
-              <select id="zdShape" class="select" style="width:100%">
-                <option value="Rect" ${zd.shape === "Rect" ? "selected" : ""}>Прямоугольник</option>
-                <option value="Ellipse" ${zd.shape === "Ellipse" ? "selected" : ""}>Эллипс</option>
-              </select>
-            </div>
-          </div>
-          ${app.tool === "box" ? checkHtml("Соединять дорогами (RoadHub)", "zdHub", "zdHub", zd.registerHub) : ""}
-        ` : ""}
-
-        ${app.tool === "coverageZone" ? `
-          <div class="field-row" style="margin-top:6px">
-            <div class="field"><div class="field-label"><span>Название зоны</span></div><input type="text" id="cdName" value="${esc(cd.name)}" placeholder="Зона музыки леса" /></div>
-            <div class="field"><div class="field-label"><span>Форма</span></div>
-              <select id="cdShape" class="select" style="width:100%">
-                <option value="Rect" ${cd.shape === "Rect" ? "selected" : ""}>Прямоугольник</option>
-                <option value="Ellipse" ${cd.shape === "Ellipse" ? "selected" : ""}>Эллипс</option>
-              </select>
-            </div>
-          </div>
-          <div class="field"><div class="field-label"><span>ID прототипа (entity)</span></div><input type="text" id="cdProto" value="${esc(cd.prototypeId)}" placeholder="MedievalAmbientMusicForest" /></div>
-          <div class="field-row">
-            <div class="field"><div class="field-label"><span>Радиус круга (т.)</span></div><input type="number" id="cdRad" min="2" max="200" step="1" value="${cd.radius}" /></div>
-            <div class="field"><div class="field-label"><span>Плотность (0.5–1.5)</span></div><input type="number" id="cdOv" min="0.45" max="1.6" step="0.05" value="${cd.overlapFactor}" /></div>
-          </div>
-          ${checkHtml("Избегать воды", "cdAvoidW", "cdAvoidW", cd.avoidWater)}
-        ` : ""}
-
-        ${app.tool === "roadTarget" ? `
-          <div class="field" style="margin-top:6px"><div class="field-label"><span>Название точки дороги</span></div><input type="text" id="rtName" value="${esc(app.roadTargetDraft.name)}" placeholder="Перекрёсток / Врата" /></div>
-        ` : ""}
-
-        ${app.tool === "bridgePoint" ? `
-          <div class="field-row" style="margin-top:6px">
-            <div class="field"><div class="field-label"><span>Название моста</span></div><input type="text" id="bpName" value="${esc(app.bridgeDraft.name)}" placeholder="Каменный мост" /></div>
-            <div class="field"><div class="field-label"><span>Тип</span></div>
-              <select id="bpKind" class="select" style="width:100%">
-                <option value="Auto" ${app.bridgeDraft.kind === "Auto" ? "selected" : ""}>Авто (50/50)</option>
-                <option value="Wood" ${app.bridgeDraft.kind === "Wood" ? "selected" : ""}>Деревянный</option>
-                <option value="Stone" ${app.bridgeDraft.kind === "Stone" ? "selected" : ""}>Каменный</option>
-              </select>
-            </div>
-          </div>
-        ` : ""}
-
-        ${app.tool === "anchor" ? `
-          <div class="field-row" style="margin-top:6px">
-            <div class="field"><div class="field-label"><span>Группа</span></div><input type="text" id="adGroup" value="${esc(d.groupId)}" /></div>
-            <div class="field"><div class="field-label"><span>Роль</span></div>
-              <select id="adRole" class="select" style="width:100%">
-                ${["Start", "Waypoint", "End"].map((r) => `<option value="${r}" ${d.role === r ? "selected" : ""}>${ROLE_LABELS[r]}</option>`).join("")}
-              </select>
-            </div>
-          </div>
-          <div class="field-row-3">
-            <div class="field"><div class="field-label"><span>order</span></div><input type="number" id="adOrder" value="${d.order}" /></div>
-            <div class="field"><div class="field-label"><span>width</span></div><input type="number" id="adWidth" step="0.5" min="4" value="${d.width}" /></div>
-            <div class="field"><div class="field-label"><span>captureR</span></div><input type="number" id="adCap" min="4" value="${d.captureRadius}" /></div>
-          </div>
-        ` : ""}
-      </div>
-
-      ${selObj ? (() => {
-        const selRoadKey = getSelectedRoadKey();
-        const allNodes = getAllRoadNodes();
-        const nodeLabelByKey = new Map(allNodes.map((n) => [n.key, n.label]));
-        const connectedEdges = selRoadKey
-          ? (app.overlays?.roadEdges || []).filter((e) => e.fromKey === selRoadKey || e.toKey === selRoadKey)
-          : [];
-        const blockedForNode = selRoadKey
-          ? (c.blockedRoadLinks || []).filter((bl) => bl.from === selRoadKey || bl.to === selRoadKey)
-          : [];
-        const otherNodes = selRoadKey ? allNodes.filter((n) => n.key !== selRoadKey) : [];
-        return `
-      <div class="section" data-auto-open="1" style="border-color:var(--amber)">
-        <div class="section-title">
-          <span>Выбрано: ${sel.kind === "static" ? "Статик-зона" : sel.kind === "exclusion" ? "Отступ реки" : sel.kind === "coverage" ? "Зона покрытия" : sel.kind === "roadTarget" ? "Точка дороги" : sel.kind === "riverAnchor" ? "Якорь реки" : "Точка моста"}</span>
-          <button class="btn btn-xs btn-danger" id="btnDelSelected">🗑 Удалить</button>
-        </div>
-        ${sel.kind === "riverAnchor" ? `
-          <div class="hint">${esc(selObj.groupId)} • ${esc(selObj.role)} (${Math.round(selObj.x)}, ${Math.round(selObj.y)}) — перетаскивайте мышью.</div>
-        ` : `
-          <div class="field"><div class="field-label"><span>Название</span></div><input type="text" id="selName" value="${esc(selObj.name || "")}" /></div>
-        `}
-        ${(sel.kind === "static" || sel.kind === "exclusion" || sel.kind === "coverage") ? `
-          <div class="field-row">
-            <div class="field"><div class="field-label"><span>Форма</span></div>
-              <select id="selShape" class="select" style="width:100%">
-                <option value="Rect" ${selObj.shape !== "Ellipse" ? "selected" : ""}>Прямоугольник</option>
-                <option value="Ellipse" ${selObj.shape === "Ellipse" ? "selected" : ""}>Эллипс</option>
-              </select>
-            </div>
-            <div class="hint" style="align-self:end">${Math.round(selObj.maxX - selObj.minX)}×${Math.round(selObj.maxY - selObj.minY)} т.</div>
-          </div>
-          ${sel.kind === "static" ? `<label class="check-row" style="margin-top:4px"><span>Соединять дорогами</span><input type="checkbox" id="selHub" ${selObj.registerHub ? "checked" : ""} /></label>` : ""}
-          ${sel.kind === "coverage" ? `
-            <div class="field" style="margin-top:5px"><div class="field-label"><span>ID прототипа</span></div><input type="text" id="selCovProto" value="${esc(selObj.prototypeId || "")}" /></div>
-            <div class="field-row">
-              <div class="field"><div class="field-label"><span>Радиус (т.)</span></div><input type="number" id="selCovRad" min="2" max="200" step="1" value="${selObj.radius}" /></div>
-              <div class="field"><div class="field-label"><span>Плотность</span></div><input type="number" id="selCovOv" min="0.45" max="1.6" step="0.05" value="${selObj.overlapFactor}" /></div>
-            </div>
-            <label class="check-row"><span>Избегать воды</span><input type="checkbox" id="selCovAvoidW" ${selObj.avoidWater ? "checked" : ""} /></label>
-          ` : ""}
-          <p class="hint" style="margin-top:4px">Тяните за центр для перемещения или за белые квадратики по краям, чтобы растянуть.</p>
-        ` : ""}
-        ${sel.kind === "roadTarget" ? `
-          <div class="hint">Координаты: (${Math.round(selObj.x)}, ${Math.round(selObj.y)}) — тяните точку мышью для перемещения.</div>
-        ` : ""}
-        ${sel.kind === "bridgePoint" ? `
-          <div class="field"><div class="field-label"><span>Тип моста</span></div>
-            <select id="selBridgeKind" class="select" style="width:100%">
-              <option value="Auto" ${selObj.kind === "Auto" ? "selected" : ""}>Авто</option>
-              <option value="Wood" ${selObj.kind === "Wood" ? "selected" : ""}>Деревянный</option>
-              <option value="Stone" ${selObj.kind === "Stone" ? "selected" : ""}>Каменный</option>
-            </select>
-          </div>
-        ` : ""}
-        ${selRoadKey ? `
-          <div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--border)">
-            <div class="field-label"><span>Связи дорог (${connectedEdges.length})</span></div>
-            ${!c.enableRoads ? `<p class="hint" style="color:#ff9b9b">⚠ Включите «Дороги» во вкладке «Реки и мосты», чтобы увидеть дороги на карте.</p>` : ""}
-            <div class="layer-actions" style="margin-bottom:5px">
-              <button class="btn btn-xs ${app.linkSourceKey === selRoadKey ? "btn-active" : "btn-primary"}" id="btnStartLink">
-                ${app.linkSourceKey === selRoadKey ? "✕ Отмена связи" : "🔗 Связать на карте"}
-              </button>
-            </div>
-            ${otherNodes.length > 0 ? `
-              <div style="display:grid;grid-template-columns:1fr auto;gap:5px;margin-bottom:6px">
-                <select id="selLinkTarget" class="select">
-                  ${otherNodes.map((n) => `<option value="${esc(n.key)}">${esc(n.label)}</option>`).join("")}
-                </select>
-                <button class="btn btn-xs" id="btnAddLinkDropdown">+ Связать</button>
-              </div>
-            ` : ""}
-            ${connectedEdges.length === 0
-              ? `<p class="hint">Нет активных связей.</p>`
-              : connectedEdges.map((e) => {
-                const otherKey = e.fromKey === selRoadKey ? e.toKey : e.fromKey;
-                const otherLbl = nodeLabelByKey.get(otherKey) || otherKey || "Авто-точка";
-                const canBreak = !!otherKey;
-                return `
-                  <div class="item-card" style="padding:4px 6px;margin-bottom:4px">
-                    <div class="card-head">
-                      <span style="font-size:11px">${e.manual ? "🟡 Ручн." : "🔵 Авто"} → ${esc(otherLbl)}</span>
-                      ${canBreak ? `<button class="btn btn-xs btn-danger" data-break-link="${esc(otherKey)}">✂ Разорвать</button>` : ""}
-                    </div>
-                  </div>
-                `;
-              }).join("")}
-            ${blockedForNode.length > 0 ? `
-              <div class="field-label" style="margin-top:6px"><span>Разорванные (${blockedForNode.length})</span></div>
-              ${blockedForNode.map((bl) => {
-                const otherKey = bl.from === selRoadKey ? bl.to : bl.from;
-                const otherLbl = nodeLabelByKey.get(otherKey) || otherKey;
-                return `
-                  <div class="item-card" style="padding:4px 6px;margin-bottom:4px;opacity:0.8">
-                    <div class="card-head">
-                      <span style="font-size:11px">⛔ ${esc(otherLbl)}</span>
-                      <button class="btn btn-xs" data-restore-link="${esc(otherKey)}">↺ Вернуть</button>
-                    </div>
-                  </div>
-                `;
-              }).join("")}
-            ` : ""}
-          </div>
-        ` : ""}
-      </div>`;
-      })() : ""}
-
-      <div class="section">
-        <div class="section-title">
-          <span>Статик-зоны (${c.staticZones.length})</span>
-          ${c.staticZones.length ? `<button class="btn btn-xs btn-danger" id="btnClearBoxes">Очистить</button>` : ""}
-        </div>
-        ${c.staticZones.length === 0
-          ? `<p class="hint">Выберите «+ Статик» (прямоугольник или эллипс) и проведите по карте.</p>`
-          : c.staticZones.map((sb, i) => `
-            <div class="item-card" style="${sel?.kind === "static" && sel.index === i ? "border-color:var(--amber)" : ""}">
-              <div class="card-head">
-                <span style="cursor:pointer" data-pick-static="${i}">${sb.shape === "Ellipse" ? "⬭" : "▭"} ${esc(sb.name || `Зона #${i + 1}`)} (${Math.round(sb.maxX - sb.minX)}×${Math.round(sb.maxY - sb.minY)})</span>
-                <button class="btn btn-xs btn-danger" data-del-box="${i}">✕</button>
-              </div>
-              <div class="hint">(${Math.round(sb.minX)}, ${Math.round(sb.minY)}) → (${Math.round(sb.maxX)}, ${Math.round(sb.maxY)}) ${sb.registerHub ? "• RoadHub" : ""}</div>
-            </div>
-          `).join("")}
-      </div>
-
-      <div class="section">
-        <div class="section-title">
-          <span>Зоны отступа рек (${c.riverExclusionZones.length})</span>
-          ${c.riverExclusionZones.length ? `<button class="btn btn-xs btn-danger" id="btnClearExcl">Очистить</button>` : ""}
-        </div>
-        ${c.riverExclusionZones.length === 0
-          ? `<p class="hint">Выберите «+ Отступ реки», чтобы вручную задать область обхода для рек и озёр.</p>`
-          : c.riverExclusionZones.map((ez, i) => `
-            <div class="item-card" style="${sel?.kind === "exclusion" && sel.index === i ? "border-color:#ff6b6b" : ""}">
-              <div class="card-head">
-                <span style="cursor:pointer" data-pick-excl="${i}">${ez.shape === "Ellipse" ? "⬭" : "▭"} ${esc(ez.name || `Отступ #${i + 1}`)} (${Math.round(ez.maxX - ez.minX)}×${Math.round(ez.maxY - ez.minY)})</span>
-                <button class="btn btn-xs btn-danger" data-del-excl="${i}">✕</button>
-              </div>
-              <div class="hint">(${Math.round(ez.minX)}, ${Math.round(ez.minY)}) → (${Math.round(ez.maxX)}, ${Math.round(ez.maxY)})</div>
-            </div>
-          `).join("")}
-      </div>
-
-      <div class="section">
-        <div class="section-title">
-          <span>Зоны покрытия (эмбиент) (${c.coverageZones.length})</span>
-          ${c.coverageZones.length ? `<button class="btn btn-xs btn-danger" id="btnClearCov">Очистить</button>` : ""}
-        </div>
-        ${c.coverageZones.length === 0
-          ? `<p class="hint">Выберите «◉ + Покрытие» — код сам расставит объекты (например, раздатчики музыки) так, чтобы их круги влияния покрывали всю зону.</p>`
-          : c.coverageZones.map((cz, i) => {
-            const cnt = app.overlays?.coverageZones?.find((z) => z.index === i)?.emitters?.length ?? previewHexCoverage(cz).length;
-            return `
-              <div class="item-card" style="${sel?.kind === "coverage" && sel.index === i ? "border-color:#5be39d" : ""}">
-                <div class="card-head">
-                  <span style="cursor:pointer" data-pick-cov="${i}">◉ ${esc(cz.name || `Покрытие #${i + 1}`)} (${cnt} шт.)</span>
-                  <button class="btn btn-xs btn-danger" data-del-cov="${i}">✕</button>
-                </div>
-                <div class="hint">${esc(cz.prototypeId || "—")} | R=${cz.radius} | ${cz.shape === "Ellipse" ? "Эллипс" : "Прямоуг."}${cz.avoidWater ? " | без воды" : ""}</div>
-              </div>
-            `;
-          }).join("")}
-      </div>
-
-      <div class="section">
-        <div class="section-title">
-          <span>Точки назначения дорог (${c.roadTargetPoints.length})</span>
-          ${c.roadTargetPoints.length ? `<button class="btn btn-xs btn-danger" id="btnClearRoadTargets">Очистить</button>` : ""}
-        </div>
-        ${c.roadTargetPoints.length === 0
-          ? `<p class="hint">Выберите «+ Точка дор.» и кликните на карте — генератор свяжет точки дорогами (MST).</p>`
-          : c.roadTargetPoints.map((rt, i) => `
-            <div class="item-card" style="${sel?.kind === "roadTarget" && sel.index === i ? "border-color:var(--amber)" : ""}">
-              <div class="card-head">
-                <span style="cursor:pointer" data-pick-rt="${i}">◆ ${esc(rt.name || `Дорога #${i + 1}`)}</span>
-                <button class="btn btn-xs btn-danger" data-del-rt="${i}">✕</button>
-              </div>
-              <div class="hint">(${Math.round(rt.x)}, ${Math.round(rt.y)})</div>
-            </div>
-          `).join("")}
-      </div>
-
-      <div class="section">
-        <div class="section-title">
-          <span>Маркеры мостов (${c.bridgePoints.length})</span>
-          ${c.bridgePoints.length ? `<button class="btn btn-xs btn-danger" id="btnClearBridgePts">Очистить</button>` : ""}
-        </div>
-        ${c.bridgePoints.length === 0
-          ? `<p class="hint">Мосты строятся только на пересечении дорог с водой или в отмеченных точках «+ Мост».</p>`
-          : c.bridgePoints.map((bp, i) => `
-            <div class="item-card" style="${sel?.kind === "bridgePoint" && sel.index === i ? "border-color:#4de1d6" : ""}">
-              <div class="card-head">
-                <span style="cursor:pointer" data-pick-bp="${i}">🌉 ${esc(bp.name || `Мост #${i + 1}`)} [${bp.kind}]</span>
-                <button class="btn btn-xs btn-danger" data-del-bp="${i}">✕</button>
-              </div>
-              <div class="hint">(${Math.round(bp.x)}, ${Math.round(bp.y)})</div>
-            </div>
-          `).join("")}
-      </div>
-
-      <div class="section">
-        <div class="section-title">
-          <span>Тестовые якоря рек (${app.riverAnchors.length})</span>
-          ${app.riverAnchors.length ? `<button class="btn btn-xs btn-danger" id="btnClearAnchors">Очистить</button>` : ""}
-        </div>
-        ${app.riverAnchors.length === 0
-          ? `<p class="hint">Выберите «+ Якорь реки» и кликните на карте.</p>`
-          : app.riverAnchors.map((a, i) => `
-            <div class="item-card">
-              <div class="card-head">
-                <span>${esc(a.groupId)} • ${a.role} #${a.order}</span>
-                <button class="btn btn-xs btn-danger" data-del-anc="${i}">✕</button>
-              </div>
-              <div class="hint">(${Math.round(a.x)}, ${Math.round(a.y)}) | W=${a.width} | Cap=${a.captureRadius}</div>
-            </div>
-          `).join("")}
-      </div>
-
-      <div class="section">
-        <div class="section-title">
-          <span>POI пресеты (poi_presets.yml)</span>
-          <button class="btn btn-xs" id="btnAddPreset">+ Пресет</button>
-        </div>
-        ${app.poiPresets.length === 0
-          ? `<p class="hint">Список пуст. Можно добавить пресет здания/города и сохранить в <code>poi_presets.yml</code>.</p>`
-          : app.poiPresets.map((p, i) => `
-            <div class="item-card" data-pi="${i}">
-              <div class="card-head">
-                <span>${esc(p.id)}</span>
-                <button class="btn btn-xs btn-danger" data-del-preset="${i}">✕</button>
-              </div>
-              <div class="field"><div class="field-label"><span>ID</span></div><input type="text" data-pk="id" value="${esc(p.id)}" /></div>
-              <div class="field"><div class="field-label"><span>mapPath</span></div><input type="text" data-pk="mapPath" value="${esc(p.mapPath)}" /></div>
-              <div class="field-row-3">
-                <div class="field"><div class="field-label"><span>radius</span></div><input type="number" data-pk="footprintRadius" value="${p.footprintRadius}" /></div>
-                <div class="field"><div class="field-label"><span>exclPad</span></div><input type="number" data-pk="riverExclusionPadding" value="${p.riverExclusionPadding}" /></div>
-                <div class="field"><div class="field-label"><span>spacing</span></div><input type="number" data-pk="minSpacing" value="${p.minSpacing}" /></div>
-              </div>
-              <div style="display:flex;gap:10px;font-size:11px;margin-top:4px">
-                <label><input type="checkbox" data-pk="markAsStatic" ${p.markAsStatic ? "checked" : ""} /> Static</label>
-                <label><input type="checkbox" data-pk="registerAsRoadHub" ${p.registerAsRoadHub ? "checked" : ""} /> RoadHub</label>
-                <label><input type="checkbox" data-pk="allowWater" ${p.allowWater ? "checked" : ""} /> Water</label>
-              </div>
-            </div>
-          `).join("")}
-      </div>
-
-      <div class="section">
-        <div class="section-title">
-          <span>Fixed POIs (${c.fixedPois.length})</span>
-          <button class="btn btn-xs" id="btnAddFixed">+ Fixed</button>
-        </div>
-        ${c.fixedPois.map((fp, i) => `
-          <div class="item-card" data-fpi="${i}">
-            <div class="card-head">
-              <span>${esc(fp.preset || "—")}</span>
-              <button class="btn btn-xs btn-danger" data-del-fp="${i}">✕</button>
-            </div>
-            <div class="field"><input type="text" data-fpk="preset" value="${esc(fp.preset)}" placeholder="ID пресета" /></div>
-            <div class="field-row-3">
-              <input type="number" data-fpk="x" value="${fp.x}" placeholder="X" />
-              <input type="number" data-fpk="y" value="${fp.y}" placeholder="Y" />
-              <input type="number" data-fpk="rotationDegrees" step="90" value="${fp.rotationDegrees}" placeholder="°" />
-            </div>
-          </div>
-        `).join("")}
-      </div>
-
-      <div class="section">
-        <div class="section-title">
-          <span>Random POIs (${c.randomPois.length})</span>
-          <button class="btn btn-xs" id="btnAddRandom">+ Random</button>
-        </div>
-        ${c.randomPois.map((rp, i) => `
-          <div class="item-card" data-rpi="${i}">
-            <div class="card-head">
-              <span>${esc(rp.preset || "—")} ×${rp.count}</span>
-              <button class="btn btn-xs btn-danger" data-del-rp="${i}">✕</button>
-            </div>
-            <div class="field"><input type="text" data-rpk="preset" value="${esc(rp.preset)}" placeholder="ID пресета" /></div>
-            <div class="field-row-3">
-              <input type="number" data-rpk="count" min="1" value="${rp.count}" title="count" />
-              <input type="number" data-rpk="minDistanceFromOrigin" value="${rp.minDistanceFromOrigin}" title="minDist" />
-              <input type="number" data-rpk="maxDistanceFromOrigin" value="${rp.maxDistanceFromOrigin}" title="maxDist" />
-            </div>
-          </div>
-        `).join("")}
-      </div>
-    `;
-
-    host.querySelectorAll("[data-tool]").forEach((btn) => {
-      btn.onclick = () => setTool(btn.dataset.tool);
-    });
-
-    if (app.tool === "box" || app.tool === "exclZone") {
-      $("zdName").oninput = (e) => { zd.name = e.target.value; };
-      $("zdShape").onchange = (e) => { zd.shape = e.target.value; };
-      if ($("zdHub")) makeBinding(host, '[data-cb="zdHub"]', zd, "registerHub", { isBool: true });
-    }
-    if (app.tool === "coverageZone") {
-      $("cdName").oninput = (e) => { cd.name = e.target.value; };
-      $("cdShape").onchange = (e) => { cd.shape = e.target.value; };
-      $("cdProto").oninput = (e) => { cd.prototypeId = e.target.value; };
-      $("cdRad").oninput = (e) => { cd.radius = Math.max(2, parseFloat(e.target.value) || 16); };
-      $("cdOv").oninput = (e) => { cd.overlapFactor = Math.max(0.45, Math.min(1.6, parseFloat(e.target.value) || 0.92)); };
-      if ($("cdAvoidW")) $("cdAvoidW").onchange = (e) => { cd.avoidWater = !!e.target.checked; };
-    }
-    if (app.tool === "roadTarget" && $("rtName")) {
-      $("rtName").oninput = (e) => { app.roadTargetDraft.name = e.target.value; };
-    }
-    if (app.tool === "bridgePoint") {
-      $("bpName").oninput = (e) => { app.bridgeDraft.name = e.target.value; };
-      $("bpKind").onchange = (e) => { app.bridgeDraft.kind = e.target.value; };
-    }
-    if (app.tool === "anchor") {
-      $("adGroup").oninput = (e) => { d.groupId = e.target.value; };
-      $("adRole").onchange = (e) => { d.role = e.target.value; };
-      $("adOrder").oninput = (e) => { d.order = parseInt(e.target.value, 10) || 0; };
-      $("adWidth").oninput = (e) => { d.width = Math.max(4, parseFloat(e.target.value) || 6); };
-      $("adCap").oninput = (e) => { d.captureRadius = Math.max(4, parseFloat(e.target.value) || 48); };
-    }
-
-    if (selObj && $("btnDelSelected")) {
-      $("btnDelSelected").onclick = () => deleteSelectedItem();
-      if ($("selName")) {
-        $("selName").oninput = (e) => {
-          selObj.name = e.target.value;
-          setDirty(true);
-          drawViewport();
-          scheduleRender(120);
-        };
-      }
-      if ($("selShape")) {
-        $("selShape").onchange = (e) => {
-          selObj.shape = e.target.value;
-          setDirty(true);
-          renderPoiTab();
-          scheduleRender(30);
-        };
-      }
-      if ($("selHub")) {
-        $("selHub").onchange = (e) => {
-          selObj.registerHub = !!e.target.checked;
-          setDirty(true);
-          renderPoiTab();
-          scheduleRender(30);
-        };
-      }
-      if ($("selCovProto")) {
-        $("selCovProto").oninput = (e) => { selObj.prototypeId = e.target.value; setDirty(true, "Правка зоны покрытия", "cov_proto"); scheduleRender(80); };
-      }
-      if ($("selCovRad")) {
-        $("selCovRad").oninput = (e) => { selObj.radius = Math.max(2, parseFloat(e.target.value) || 16); setDirty(true, "Радиус покрытия", "cov_rad"); drawViewport(); scheduleRender(80); };
-      }
-      if ($("selCovOv")) {
-        $("selCovOv").oninput = (e) => { selObj.overlapFactor = Math.max(0.45, Math.min(1.6, parseFloat(e.target.value) || 0.92)); setDirty(true, "Плотность покрытия", "cov_ov"); drawViewport(); scheduleRender(80); };
-      }
-      if ($("selCovAvoidW")) {
-        $("selCovAvoidW").onchange = (e) => { selObj.avoidWater = !!e.target.checked; setDirty(true, "Вода в зоне покрытия"); scheduleRender(30); };
-      }
-      if ($("selBridgeKind")) {
-        $("selBridgeKind").onchange = (e) => {
-          selObj.kind = e.target.value;
-          setDirty(true);
-          scheduleRender(30);
-        };
-      }
-      const selRoadKey = getSelectedRoadKey();
-      if (selRoadKey && $("btnStartLink")) {
-        $("btnStartLink").onclick = () => {
-          if (app.linkSourceKey === selRoadKey) {
-            app.linkSourceKey = null;
-          } else {
-            app.linkSourceKey = selRoadKey;
-            if (app.tool !== "select") app.tool = "select";
-          }
-          setTool("select");
-          drawViewport();
-        };
-      }
-      if (selRoadKey && $("btnAddLinkDropdown")) {
-        $("btnAddLinkDropdown").onclick = () => {
-          const targetKey = $("selLinkTarget").value;
-          if (targetKey) addRoadLink(selRoadKey, targetKey);
-        };
-      }
-      host.querySelectorAll("[data-break-link]").forEach((btn) => {
-        btn.onclick = () => breakRoadLink(selRoadKey, btn.dataset.breakLink);
-      });
-      host.querySelectorAll("[data-restore-link]").forEach((btn) => {
-        btn.onclick = () => restoreBlockedLink(selRoadKey, btn.dataset.restoreLink);
-      });
-    }
-
-    if ($("btnClearCov")) $("btnClearCov").onclick = () => { c.coverageZones = []; app.selectedItem = null; setDirty(true, "Очистка зон покрытия"); renderPoiTab(); scheduleRender(40); };
-    if ($("btnClearBoxes")) $("btnClearBoxes").onclick = () => { c.staticZones = []; c.roadLinks = []; c.blockedRoadLinks = []; app.selectedItem = null; app.linkSourceKey = null; setDirty(true, "Очистка статик-зон"); renderPoiTab(); scheduleRender(40); };
-    if ($("btnClearExcl")) $("btnClearExcl").onclick = () => { c.riverExclusionZones = []; app.selectedItem = null; setDirty(true); renderPoiTab(); scheduleRender(40); };
-    if ($("btnClearRoadTargets")) $("btnClearRoadTargets").onclick = () => { c.roadTargetPoints = []; c.roadLinks = []; c.blockedRoadLinks = []; app.selectedItem = null; app.linkSourceKey = null; setDirty(true); renderPoiTab(); scheduleRender(40); };
-    if ($("btnClearBridgePts")) $("btnClearBridgePts").onclick = () => { c.bridgePoints = []; app.selectedItem = null; setDirty(true); renderPoiTab(); scheduleRender(40); };
-    if ($("btnClearAnchors")) $("btnClearAnchors").onclick = () => { app.riverAnchors = []; renderPoiTab(); scheduleRender(40); };
-
-    host.querySelectorAll("[data-pick-cov]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "coverage", index: Number(el.dataset.pickCov) }; renderPoiTab(); drawViewport(); });
-    host.querySelectorAll("[data-del-cov]").forEach((b) => b.onclick = () => {
-      c.coverageZones.splice(Number(b.dataset.delCov), 1);
-      app.selectedItem = null;
-      setDirty(true, "Удаление зоны покрытия");
-      renderPoiTab();
-      scheduleRender(40);
-    });
-    host.querySelectorAll("[data-pick-static]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "static", index: Number(el.dataset.pickStatic) }; renderPoiTab(); drawViewport(); });
-    host.querySelectorAll("[data-pick-excl]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "exclusion", index: Number(el.dataset.pickExcl) }; renderPoiTab(); drawViewport(); });
-    host.querySelectorAll("[data-pick-rt]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "roadTarget", index: Number(el.dataset.pickRt) }; renderPoiTab(); drawViewport(); });
-    host.querySelectorAll("[data-pick-bp]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "bridgePoint", index: Number(el.dataset.pickBp) }; renderPoiTab(); drawViewport(); });
-
+    if ($("btnClearBoxes")) $("btnClearBoxes").onclick = () => { c.staticZones = []; c.roadLinks = []; c.blockedRoadLinks = []; app.selectedItem = null; app.linkSourceKey = null; setDirty(true, "Очистка статик-зон"); renderPoiTab(); renderSelectionPanel(); scheduleRender(40); };
+    if ($("btnClearExcl")) $("btnClearExcl").onclick = () => { c.riverExclusionZones = []; app.selectedItem = null; setDirty(true, "Очистка отступов"); renderPoiTab(); renderSelectionPanel(); scheduleRender(40); };
+    host.querySelectorAll("[data-pick-static]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "static", index: Number(el.dataset.pickStatic) }; renderSelectionPanel(); renderPoiTab(); drawViewport(); });
+    host.querySelectorAll("[data-pick-excl]").forEach((el) => el.onclick = () => { app.selectedItem = { kind: "exclusion", index: Number(el.dataset.pickExcl) }; renderSelectionPanel(); renderPoiTab(); drawViewport(); });
     host.querySelectorAll("[data-del-box]").forEach((b) => b.onclick = () => {
       const idx = Number(b.dataset.delBox);
       const removed = c.staticZones[idx];
@@ -4530,42 +5294,21 @@
       c.staticZones.splice(idx, 1);
       app.selectedItem = null;
       app.linkSourceKey = null;
-      setDirty(true);
+      setDirty(true, "Удаление статик-зоны");
       renderPoiTab();
+      renderSelectionPanel();
       scheduleRender(40);
     });
     host.querySelectorAll("[data-del-excl]").forEach((b) => b.onclick = () => {
       c.riverExclusionZones.splice(Number(b.dataset.delExcl), 1);
       app.selectedItem = null;
-      setDirty(true);
+      setDirty(true, "Удаление отступа реки");
       renderPoiTab();
-      scheduleRender(40);
-    });
-    host.querySelectorAll("[data-del-rt]").forEach((b) => b.onclick = () => {
-      const idx = Number(b.dataset.delRt);
-      const removed = c.roadTargetPoints[idx];
-      if (removed) cleanupLinksForKey(getRoadTargetKey(removed, idx));
-      c.roadTargetPoints.splice(idx, 1);
-      app.selectedItem = null;
-      app.linkSourceKey = null;
-      setDirty(true);
-      renderPoiTab();
-      scheduleRender(40);
-    });
-    host.querySelectorAll("[data-del-bp]").forEach((b) => b.onclick = () => {
-      c.bridgePoints.splice(Number(b.dataset.delBp), 1);
-      app.selectedItem = null;
-      setDirty(true);
-      renderPoiTab();
-      scheduleRender(40);
-    });
-    host.querySelectorAll("[data-del-anc]").forEach((b) => b.onclick = () => {
-      app.riverAnchors.splice(Number(b.dataset.delAnc), 1);
-      renderPoiTab();
+      renderSelectionPanel();
       scheduleRender(40);
     });
 
-    $("btnAddPreset").onclick = () => {
+        $("btnAddPreset").onclick = () => {
       app.poiPresets.push({
         id: `MedievalPoi${app.poiPresets.length + 1}`,
         mapPath: "/Maps/Imperial/Medieval/Structures/example.yml",
@@ -4651,6 +5394,7 @@
     applyCollapsibleSections(host, "poi");
   }
 
+
   function previewHexCoverage(cz) {
     const minX = Math.min(cz.minX, cz.maxX), maxX = Math.max(cz.minX, cz.maxX);
     const minY = Math.min(cz.minY, cz.maxY), maxY = Math.max(cz.minY, cz.maxY);
@@ -4674,23 +5418,43 @@
         const px = cx + col * dx + xo;
         const nearX = Math.max(minX, Math.min(maxX, px));
         const nearY = Math.max(minY, Math.min(maxY, py));
-        if (Math.hypot(px - nearX, py - nearY) <= r * 0.65 && pointInZone(nearX, nearY, cz)) {
-          pts.push([px, py]);
+        const unrotIn = isEl ? ((((nearX - cx) / (w * 0.5)) ** 2 + ((nearY - cy) / (h * 0.5)) ** 2) <= 1) : true;
+        if (Math.hypot(px - nearX, py - nearY) <= r * 0.65 && unrotIn) {
+          const rp = rotatePt(px, py, cx, cy, cz.rotationDegrees || 0);
+          pts.push([rp.x, rp.y]);
         }
       }
     }
     return pts;
   }
 
+  function normalizeDeg(deg) {
+    let v = Number(deg) || 0;
+    while (v > 180) v -= 360;
+    while (v < -180) v += 360;
+    return Math.round(v * 10) / 10;
+  }
+
+  function rotatePt(px, py, cx, cy, deg) {
+    if (!deg || Math.abs(deg) <= 0.05) return { x: px, y: py };
+    const rad = deg * Math.PI / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const dx = px - cx;
+    const dy = py - cy;
+    return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+  }
+
   function pointInZone(wx, wy, z) {
     const minX = Math.min(z.minX, z.maxX), maxX = Math.max(z.minX, z.maxX);
     const minY = Math.min(z.minY, z.maxY), maxY = Math.max(z.minY, z.maxY);
-    if (wx < minX || wx > maxX || wy < minY || wy > maxY) return false;
+    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5;
+    const p = rotatePt(wx, wy, cx, cy, -(z.rotationDegrees || 0));
+    if (p.x < minX || p.x > maxX || p.y < minY || p.y > maxY) return false;
     if (z.shape !== "Ellipse") return true;
     const rx = (maxX - minX) * 0.5, ry = (maxY - minY) * 0.5;
     if (rx <= 0.1 || ry <= 0.1) return false;
-    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5;
-    const dx = (wx - cx) / rx, dy = (wy - cy) / ry;
+    const dx = (p.x - cx) / rx, dy = (p.y - cy) / ry;
     return dx * dx + dy * dy <= 1;
   }
 
@@ -4703,9 +5467,124 @@
     for (const sz of app.config.staticZones || []) {
       if (!sz.id) sz.id = makeNodeId("zone");
     }
+    for (const ez of app.config.riverExclusionZones || []) {
+      if (!ez.id) ez.id = makeNodeId("excl");
+    }
+    for (const cz of app.config.coverageZones || []) {
+      if (!cz.id) cz.id = makeNodeId("cov");
+    }
     for (const rt of app.config.roadTargetPoints || []) {
       if (!rt.id) rt.id = makeNodeId("rt");
     }
+  }
+
+  function buildZoneRotationsMap() {
+    const map = {};
+    if (!app.config) return map;
+    const put = (list, prefix) => {
+      (list || []).forEach((z, i) => {
+        const deg = Number(z.rotationDegrees || 0);
+        if (Math.abs(deg) <= 0.05) return;
+        const key = z.id || (z.name ? `${prefix}:${z.name}` : `${prefix}:${i}`);
+        map[key] = Math.round(deg * 100) / 100;
+      });
+    };
+    put(app.config.staticZones, "zone");
+    put(app.config.riverExclusionZones, "excl");
+    put(app.config.coverageZones, "cov");
+    return map;
+  }
+
+  function applyZoneRotationsMap(map) {
+    if (!app.config || !map) return;
+    const read = (list, prefix) => {
+      (list || []).forEach((z, i) => {
+        const r = map[z.id] ?? (z.name ? map[`${prefix}:${z.name}`] : undefined) ?? map[`${prefix}:${i}`] ?? 0;
+        z.rotationDegrees = Number(r) || 0;
+      });
+    };
+    read(app.config.staticZones, "zone");
+    read(app.config.riverExclusionZones, "excl");
+    read(app.config.coverageZones, "cov");
+  }
+
+  function getBridgeAnchor(br) {
+    return {
+      x: br.origX !== undefined ? br.origX : (br.cx ?? (br.minX + br.maxX + 1) * 0.5),
+      y: br.origY !== undefined ? br.origY : (br.cy ?? (br.minY + br.maxY + 1) * 0.5)
+    };
+  }
+
+  function findBridgeOverride(br) {
+    if (!br || !app.bridgeOverrides) return null;
+    if (br.overrideId) {
+      const byId = app.bridgeOverrides.find((o) => o.id === br.overrideId);
+      if (byId) return byId;
+    }
+    const anc = getBridgeAnchor(br);
+    let best = null;
+    let bestSq = 14 * 14;
+    for (const o of app.bridgeOverrides) {
+      const dSq = (o.x - anc.x) ** 2 + (o.y - anc.y) ** 2;
+      if (dSq <= bestSq) { bestSq = dSq; best = o; }
+    }
+    return best;
+  }
+
+  function ensureBridgeOverride(br) {
+    let ov = findBridgeOverride(br);
+    if (!ov) {
+      const anc = getBridgeAnchor(br);
+      ov = {
+        id: makeNodeId("br"),
+        x: Math.round(anc.x * 10) / 10,
+        y: Math.round(anc.y * 10) / 10,
+        disabled: false,
+        kind: "Auto",
+        orientation: "Auto",
+        widthTiles: 0,
+        archOffsetTiles: null,
+        rotationDegrees: Number(br.rotationDeg || 0)
+      };
+      app.bridgeOverrides = app.bridgeOverrides || [];
+      app.bridgeOverrides.push(ov);
+      br.overrideId = ov.id;
+    }
+    if (app.selectedItem?.kind === "autoBridge") app.selectedItem.overrideId = ov.id;
+    return ov;
+  }
+
+  function removeBridgeOverride(br) {
+    const ov = findBridgeOverride(br);
+    if (!ov) return;
+    app.bridgeOverrides = (app.bridgeOverrides || []).filter((o) => o.id !== ov.id);
+    if (br) br.overrideId = "";
+    if (app.selectedItem?.kind === "autoBridge") app.selectedItem.overrideId = "";
+  }
+
+  function isBridgeSelected(br) {
+    const sel = app.selectedItem;
+    if (!sel || sel.kind !== "autoBridge" || !br) return false;
+    if (sel.overrideId && br.overrideId && sel.overrideId === br.overrideId) return true;
+    const anc = getBridgeAnchor(br);
+    return Math.hypot(anc.x - sel.origX, anc.y - sel.origY) <= 8;
+  }
+
+  function getSelectedBridgeOverlay() {
+    const sel = app.selectedItem;
+    if (!sel || sel.kind !== "autoBridge") return null;
+    const list = app.overlays?.bridges || [];
+    const hit = list.find((br) => isBridgeSelected(br));
+    return hit || sel.bridgeSnapshot || null;
+  }
+
+  function pointInBridge(wx, wy, br) {
+    const cx = br.cx !== undefined ? br.cx : (br.minX + br.maxX + 1) * 0.5;
+    const cy = br.cy !== undefined ? br.cy : (br.minY + br.maxY + 1) * 0.5;
+    const p = rotatePt(wx, wy, cx, cy, -(br.rotationDeg || 0));
+    const pad = Math.max(1.5, Math.abs(br.arch || 0) + 1.0);
+    return p.x >= br.minX - pad && p.x <= br.maxX + 1 + pad &&
+           p.y >= br.minY - pad && p.y <= br.maxY + 1 + pad;
   }
 
   function getZoneKey(sz, idx) {
@@ -4727,6 +5606,7 @@
     if (sel.kind === "roadTarget") return app.config.roadTargetPoints[sel.index] || null;
     if (sel.kind === "bridgePoint") return app.config.bridgePoints[sel.index] || null;
     if (sel.kind === "riverAnchor") return app.riverAnchors[sel.index] || null;
+    if (sel.kind === "autoBridge") return getSelectedBridgeOverlay();
     return null;
   }
 
@@ -4780,7 +5660,8 @@
     }
     app.linkSourceKey = null;
     setDirty(true);
-    renderPoiTab();
+    renderSelectionPanel();
+    renderActiveSidebarTab();
     scheduleRender(25);
     showToast("Связь дорог добавлена.", "ok", 1800);
   }
@@ -4793,7 +5674,8 @@
       app.config.blockedRoadLinks.push({ from: keyA, to: keyB });
     }
     setDirty(true);
-    renderPoiTab();
+    renderSelectionPanel();
+    renderActiveSidebarTab();
     scheduleRender(25);
     showToast("Связь дорог разорвана.", "ok", 1800);
   }
@@ -4802,9 +5684,10 @@
     if (!app.config || !keyA || !keyB) return;
     app.config.blockedRoadLinks = (app.config.blockedRoadLinks || []).filter((l) => !sameEdge(l.from, l.to, keyA, keyB));
     setDirty(true);
-    renderPoiTab();
+    renderSelectionPanel();
+    renderActiveSidebarTab();
     scheduleRender(25);
-    showToast("Связь восстановлена (авто MST).", "ok", 1800);
+    showToast("Связь удалена.", "ok", 1800);
   }
 
   function cleanupLinksForKey(key) {
@@ -4816,20 +5699,24 @@
   function getZoneHandles(z) {
     const minX = Math.min(z.minX, z.maxX), maxX = Math.max(z.minX, z.maxX);
     const minY = Math.min(z.minY, z.maxY), maxY = Math.max(z.minY, z.maxY);
-    const tl = worldToScreen(minX, maxY);
-    const br = worldToScreen(maxX, minY);
-    const mx = (tl.x + br.x) * 0.5;
-    const my = (tl.y + br.y) * 0.5;
-    return [
-      { id: "nw", x: tl.x, y: tl.y, cursor: "nwse-resize" },
-      { id: "n",  x: mx,   y: tl.y, cursor: "ns-resize" },
-      { id: "ne", x: br.x, y: tl.y, cursor: "nesw-resize" },
-      { id: "e",  x: br.x, y: my,   cursor: "ew-resize" },
-      { id: "se", x: br.x, y: br.y, cursor: "nwse-resize" },
-      { id: "s",  x: mx,   y: br.y, cursor: "ns-resize" },
-      { id: "sw", x: tl.x, y: br.y, cursor: "nesw-resize" },
-      { id: "w",  x: tl.x, y: my,   cursor: "ew-resize" }
+    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5;
+    const rot = z.rotationDegrees || 0;
+    const mx = cx, my = cy;
+    const raw = [
+      { id: "nw", wx: minX, wy: maxY, cursor: "nwse-resize" },
+      { id: "n",  wx: mx,   wy: maxY, cursor: "ns-resize" },
+      { id: "ne", wx: maxX, wy: maxY, cursor: "nesw-resize" },
+      { id: "e",  wx: maxX, wy: my,   cursor: "ew-resize" },
+      { id: "se", wx: maxX, wy: minY, cursor: "nwse-resize" },
+      { id: "s",  wx: mx,   wy: minY, cursor: "ns-resize" },
+      { id: "sw", wx: minX, wy: minY, cursor: "nesw-resize" },
+      { id: "w",  wx: minX, wy: my,   cursor: "ew-resize" }
     ];
+    return raw.map((h) => {
+      const rw = rotatePt(h.wx, h.wy, cx, cy, rot);
+      const sp = worldToScreen(rw.x, rw.y);
+      return { id: h.id, x: sp.x, y: sp.y, cursor: h.cursor };
+    });
   }
 
   function hitZoneHandle(sx, sy, z) {
@@ -4837,6 +5724,50 @@
       if (Math.abs(sx - h.x) <= 9 && Math.abs(sy - h.y) <= 9) return h;
     }
     return null;
+  }
+
+  function getRotateHandle(item, obj) {
+    if (!item || !obj) return null;
+    let cx, cy, halfH, rot;
+    if (item.kind === "static" || item.kind === "exclusion" || item.kind === "coverage") {
+      const minX = Math.min(obj.minX, obj.maxX), maxX = Math.max(obj.minX, obj.maxX);
+      const minY = Math.min(obj.minY, obj.maxY), maxY = Math.max(obj.minY, obj.maxY);
+      cx = (minX + maxX) * 0.5;
+      cy = (minY + maxY) * 0.5;
+      halfH = (maxY - minY) * 0.5;
+      rot = obj.rotationDegrees || 0;
+    } else if (item.kind === "autoBridge") {
+      cx = obj.cx !== undefined ? obj.cx : (obj.minX + obj.maxX + 1) * 0.5;
+      cy = obj.cy !== undefined ? obj.cy : (obj.minY + obj.maxY + 1) * 0.5;
+      halfH = (obj.maxY - obj.minY + 1) * 0.5;
+      rot = obj.rotationDeg || 0;
+    } else {
+      return null;
+    }
+    const sc = worldToScreen(cx, cy);
+    const topW = rotatePt(cx, cy + halfH, cx, cy, rot);
+    const topS = worldToScreen(topW.x, topW.y);
+    const vx = topS.x - sc.x;
+    const vy = topS.y - sc.y;
+    const len = Math.hypot(vx, vy);
+    const nx = len > 0.01 ? vx / len : 0;
+    const ny = len > 0.01 ? vy / len : -1;
+    return {
+      cx, cy, rot,
+      ax: topS.x, ay: topS.y,
+      hx: topS.x + nx * 26,
+      hy: topS.y + ny * 26
+    };
+  }
+
+  function hitRotateHandle(sx, sy) {
+    const sel = app.selectedItem;
+    if (!sel) return null;
+    if (sel.kind !== "static" && sel.kind !== "exclusion" && sel.kind !== "coverage" && sel.kind !== "autoBridge") return null;
+    const obj = getSelectedObject();
+    const rh = getRotateHandle(sel, obj);
+    if (!rh) return null;
+    return Math.hypot(sx - rh.hx, sy - rh.hy) <= 12 ? rh : null;
   }
 
   // ---- Interactive Spawn Curve Geometry Helpers ----
@@ -5174,12 +6105,6 @@
   function hitMapItem(sx, sy, wp) {
     const c = app.config;
     if (!c) return null;
-    if ($("ovRiverAnchors")?.checked) {
-      for (let i = app.riverAnchors.length - 1; i >= 0; i--) {
-        const p = worldToScreen(app.riverAnchors[i].x, app.riverAnchors[i].y);
-        if (Math.hypot(sx - p.x, sy - p.y) <= 12) return { kind: "riverAnchor", index: i };
-      }
-    }
     if ($("ovBridgePoints")?.checked) {
       for (let i = (c.bridgePoints || []).length - 1; i >= 0; i--) {
         const p = worldToScreen(c.bridgePoints[i].x, c.bridgePoints[i].y);
@@ -5192,12 +6117,25 @@
         if (Math.hypot(sx - p.x, sy - p.y) <= 12) return { kind: "roadTarget", index: i };
       }
     }
-    if ($("ovCoverage")?.checked) {
-      for (let i = (c.coverageZones || []).length - 1; i >= 0; i--) {
-        if (pointInZone(wp.x, wp.y, c.coverageZones[i])) return { kind: "coverage", index: i };
+    if ($("ovBridges")?.checked && app.overlays?.bridges) {
+      for (let i = app.overlays.bridges.length - 1; i >= 0; i--) {
+        const br = app.overlays.bridges[i];
+        const cx = br.cx !== undefined ? br.cx : (br.minX + br.maxX + 1) * 0.5;
+        const cy = br.cy !== undefined ? br.cy : (br.minY + br.maxY + 1) * 0.5;
+        const sc = worldToScreen(cx, cy);
+        if (Math.hypot(sx - sc.x, sy - sc.y) <= 10 || pointInBridge(wp.x, wp.y, br)) {
+          const anc = getBridgeAnchor(br);
+          return {
+            kind: "autoBridge",
+            overrideId: br.overrideId || "",
+            origX: anc.x,
+            origY: anc.y,
+            bridgeSnapshot: br
+          };
+        }
       }
     }
-    if ($("ovExclManual")?.checked) {
+    if ($("ovExcl")?.checked) {
       for (let i = (c.riverExclusionZones || []).length - 1; i >= 0; i--) {
         if (pointInZone(wp.x, wp.y, c.riverExclusionZones[i])) return { kind: "exclusion", index: i };
       }
@@ -5227,49 +6165,117 @@
       app.config.roadTargetPoints.splice(sel.index, 1);
     } else if (sel.kind === "bridgePoint") {
       app.config.bridgePoints.splice(sel.index, 1);
+    } else if (sel.kind === "autoBridge") {
+      const br = getSelectedBridgeOverlay();
+      if (br) {
+        const ov = ensureBridgeOverride(br);
+        ov.disabled = true;
+      }
     } else if (sel.kind === "riverAnchor") {
       app.riverAnchors.splice(sel.index, 1);
     }
     app.selectedItem = null;
     app.linkSourceKey = null;
-    if (sel.kind !== "riverAnchor") setDirty(true, "Удаление объекта");
+    if (sel.kind !== "riverAnchor") setDirty(true, sel.kind === "autoBridge" ? "Удаление авто-моста" : "Удаление объекта");
+    renderSelectionPanel();
     renderPoiTab();
     renderRiversTab();
     scheduleRender(30);
-    showToast("Объект удалён.", "ok", 1800);
+    showToast(sel.kind === "autoBridge" ? "Авто-мост скрыт (можно вернуть в списке мостов)." : "Объект удалён.", "ok", 2000);
+  }
+
+  function updateRulerBanner() {
+    const banner = $("toolBanner");
+    if (app.tool !== "ruler") return;
+    const r = app.ruler;
+    let total = 0;
+    for (let i = 1; i < r.points.length; i++) {
+      total += Math.hypot(r.points[i].x - r.points[i - 1].x, r.points[i].y - r.points[i - 1].y);
+    }
+    const summary = r.points.length >= 2
+      ? `<span><b>${total.toFixed(1)} т.</b> (${(total / 16).toFixed(1)} ч.) · ~${formatWalkTime(total)}</span>`
+      : r.points.length === 1
+        ? `<span>Старт (${r.points[0].x}, ${r.points[0].y})</span>`
+        : `<span>Кликните точку 1</span>`;
+
+    banner.innerHTML = `
+      <span>📏</span>
+      <button type="button" class="btn btn-xs ${r.mode === "segment" ? "btn-active" : ""}" id="rlModeSeg">Отрезок</button>
+      <button type="button" class="btn btn-xs ${r.mode === "polyline" ? "btn-active" : ""}" id="rlModePoly">Ломаная</button>
+      <span class="ruler-sep">|</span>
+      <label style="display:flex;align-items:center;gap:4px;font-weight:400">
+        Скорость: <input type="number" id="rlSpeed" min="0.1" max="50" step="0.1" value="${r.speed}" /> т/с
+      </label>
+      <span class="ruler-sep">|</span>
+      ${summary}
+      ${r.mode === "polyline" && r.points.length > 0 && !r.locked ? `<button type="button" class="btn btn-xs" id="rlUndoPt" title="Убрать последнюю точку (Backspace)">↩</button><button type="button" class="btn btn-xs btn-primary" id="rlDone" title="Зафиксировать (Enter / ПКМ)">✓</button>` : ""}
+      ${r.points.length > 0 ? `<button type="button" class="btn btn-xs btn-danger" id="rlClear" title="Сбросить">✕</button>` : ""}
+    `;
+    banner.classList.remove("hidden");
+
+    const bind = (id, fn) => {
+      const el = $(id);
+      if (el) el.onclick = (e) => { e.stopPropagation(); fn(); };
+    };
+    bind("rlModeSeg", () => { r.mode = "segment"; r.points = []; r.locked = false; updateRulerBanner(); drawViewport(); });
+    bind("rlModePoly", () => { r.mode = "polyline"; r.locked = false; updateRulerBanner(); drawViewport(); });
+    bind("rlUndoPt", () => { r.points.pop(); r.locked = false; updateRulerBanner(); drawViewport(); });
+    bind("rlDone", () => { r.locked = true; updateRulerBanner(); drawViewport(); });
+    bind("rlClear", () => { r.points = []; r.locked = false; updateRulerBanner(); drawViewport(); });
+    const spdInp = $("rlSpeed");
+    if (spdInp) {
+      spdInp.addEventListener("mousedown", (e) => e.stopPropagation());
+      spdInp.addEventListener("input", () => {
+        const val = parseFloat(spdInp.value);
+        if (val > 0) {
+          r.speed = val;
+          try { localStorage.setItem("spwg_ruler_speed", String(val)); } catch {}
+          drawViewport();
+        }
+      });
+    }
+  }
+
+  function syncToolRail() {
+    document.querySelectorAll("#toolRail [data-rail-tool]").forEach((btn) => {
+      const rt = btn.dataset.railTool;
+      let active = false;
+      if (rt === "curve:river") active = app.tool === "curve" && app.curve.layer === "river";
+      else if (rt === "curve:road") active = app.tool === "curve" && app.curve.layer === "road";
+      else active = app.tool === rt;
+      btn.classList.toggle("active", active);
+    });
   }
 
   function setTool(tool) {
     if (tool !== "select") app.linkSourceKey = null;
+    if (tool !== "ruler") app.ruler = { ...app.ruler, points: [], locked: false };
     app.tool = tool;
+    syncToolRail();
     const canvas = $("mapCanvas");
-    canvas.style.cursor = "";
-    canvas.classList.toggle("mode-box", tool === "box" || tool === "exclZone" || tool === "coverageZone" || tool === "curve" || tool === "spawnCurve");
-    canvas.classList.toggle("mode-anchor", tool === "anchor" || tool === "roadTarget" || tool === "bridgePoint");
+    canvas.style.cursor = tool === "ruler" ? "crosshair" : "";
+    canvas.classList.toggle("mode-box", tool === "box" || tool === "exclZone" || tool === "curve" || tool === "spawnCurve");
+    canvas.classList.toggle("mode-anchor", tool === "roadTarget" || tool === "bridgePoint");
     canvas.classList.toggle("mode-brush", tool === "brush");
     const banner = $("toolBanner");
-    if (tool === "select") {
+    if (tool === "ruler") {
+      updateRulerBanner();
+    } else if (tool === "select") {
       banner.textContent = app.linkSourceKey
         ? "Связь дорог: кликните другую точку дороги или статик-зону (Esc — отмена)"
-        : "Выбор: клик — выбрать, тяните за центр — переместить, за углы/края — растянуть, Delete — удалить";
-      banner.classList.remove("hidden");
-    } else if (tool === "coverageZone") {
-      banner.textContent = `Зона покрытия (${app.coverageDraft.shape === "Ellipse" ? "эллипс" : "прямоугольник"}, R=${app.coverageDraft.radius}): протяните по карте (Esc — отмена)`;
+        : "Выбор: клик — свойства | тяните — двигать/растянуть | ↻ — поворот (Shift = 15°) | Delete — удалить";
       banner.classList.remove("hidden");
     } else if (tool === "box") {
-      banner.textContent = `Статик-зона (${app.zoneDraft.shape === "Ellipse" ? "эллипс" : "прямоугольник"}): протяните по карте (Esc — отмена)`;
+      banner.textContent = "Статик-зона: протяните прямоугольник на карте (форму/поворот можно сменить справа)";
       banner.classList.remove("hidden");
     } else if (tool === "exclZone") {
-      banner.textContent = `Зона отступа рек (${app.zoneDraft.shape === "Ellipse" ? "эллипс" : "прямоугольник"}): протяните по карте (Esc — отмена)`;
+      banner.textContent = "Отступ рек: протяните область на карте, которую должны обходить реки";
       banner.classList.remove("hidden");
     } else if (tool === "roadTarget") {
-      banner.textContent = "Точка дороги: кликните на карте, куда должны вести дороги (Esc — выход)";
+      banner.textContent = "Точка дороги: кликните на карте (Esc — выход)";
       banner.classList.remove("hidden");
     } else if (tool === "bridgePoint") {
-      banner.textContent = `Точка моста (${app.bridgeDraft.kind}): кликните на реку/озеро (Esc — выход)`;
-      banner.classList.remove("hidden");
-    } else if (tool === "anchor") {
-      banner.textContent = `Режим: кликните, чтобы поставить якорь реки (${app.anchorDraft.groupId}: ${app.anchorDraft.role})`;
+      banner.textContent = "Маркер моста: кликните на реку или озеро (Esc — выход)";
       banner.classList.remove("hidden");
     } else if (tool === "curve") {
       const targetName = app.curve.layer === "river" ? "Реки" : "Дороги";
@@ -5284,22 +6290,23 @@
       const cnt = sc?.nodes?.length || 0;
       const lbl = sc?.name || "Кривая";
       banner.textContent = cnt === 0
-        ? `Кривая [${lbl}]: кликните точку 1 (начало)`
+        ? `Кривая [${lbl}]: кликните точку 1`
         : cnt === 1
           ? `Кривая [${lbl}]: кликните точку 2 — появится линия`
-          : `Кривая [${lbl}]: клик по линии — вставить точку | тяните узлы/усики (Alt — острый угол) | ${sc.closed ? "замкнута" : "клик пусто — добавить узел"}`;
+          : `Кривая [${lbl}]: клик по линии — добавить точку | тяните узлы/усики (Alt — острый угол)`;
       banner.classList.remove("hidden");
     } else if (tool === "brush") {
       const lblMap = { land: "Суша", ocean: "Океан", raise: "Выше", lower: "Ниже", flatten: "Ровно", biome: "Биом", paint: "Рисовать", erase: "Ластик", smooth: "Сглаживание" };
       const ambCfg = isAmbientLayer(app.brush.layer) ? getAmbientLayerCfg(ambientIdOf(app.brush.layer)) : null;
       const layerLbl = ambCfg ? `Эмбиент: ${ambCfg.name || ambCfg.id}` : app.brush.layer;
-      banner.textContent = `Кисть [${layerLbl}]: ${lblMap[app.brush.mode] || app.brush.mode} | Shift+ЛКМ/ПКМ — сдвиг | Ctrl+Z — отмена | Esc — выход`;
+      banner.textContent = `Кисть [${layerLbl}]: ${lblMap[app.brush.mode] || app.brush.mode} | Shift+ЛКМ/ПКМ — сдвиг | Esc — выход`;
       banner.classList.remove("hidden");
     } else {
       banner.classList.add("hidden");
     }
-    renderPoiTab();
-    if (tool !== "brush") renderMapsTab();
+    renderBrushPanel();
+    renderSelectionPanel();
+    if (tool === "spawnCurve" || tool === "inspect") renderPoiTab();
   }
 
   // ---- Command Modal ----
@@ -5314,6 +6321,10 @@
       configId: app.config?.id || "MedievalDefaultWorldGen"
     });
     $("cmdOutput").textContent = data.command;
+    if ($("cmdBakeOutput")) {
+      const r = Math.max(24, Math.round(app.config?.islandRadius || 768));
+      $("cmdBakeOutput").textContent = `mwgen_bake /Maps/Imperial/MedievalWorld/baked_${r}.yml`;
+    }
     if ($("cmdMapOutput")) $("cmdMapOutput").textContent = data.mapCommand;
     if ($("cmdSaveOutput")) $("cmdSaveOutput").textContent = data.saveCommand;
     if ($("cmdRegenOutput")) $("cmdRegenOutput").textContent = data.regenCommand;
@@ -5350,14 +6361,23 @@
       setTimeout(() => { syncCameraAspect(); scheduleRender(30); }, 180);
     };
 
-    // Topbar buttons
+    // Topbar buttons & compact Seed
     if ($("btnUndo")) $("btnUndo").onclick = undoHistory;
     if ($("btnRedo")) $("btnRedo").onclick = redoHistory;
     if ($("btnHistory")) $("btnHistory").onclick = () => {
       $("historyDrawer").classList.toggle("hidden");
+      if (!$("historyDrawer").classList.contains("hidden")) {
+        $("inspector")?.classList.add("hidden");
+        $("propPanel")?.classList.add("hidden");
+      } else {
+        renderSelectionPanel();
+      }
       updateHistoryUi();
     };
-    if ($("btnCloseHistory")) $("btnCloseHistory").onclick = () => $("historyDrawer").classList.add("hidden");
+    if ($("btnCloseHistory")) $("btnCloseHistory").onclick = () => {
+      $("historyDrawer").classList.add("hidden");
+      renderSelectionPanel();
+    };
     if ($("btnHistUndo")) $("btnHistUndo").onclick = undoHistory;
     if ($("btnHistRedo")) $("btnHistRedo").onclick = redoHistory;
     if ($("btnHistClear")) $("btnHistClear").onclick = () => {
@@ -5367,17 +6387,66 @@
       updateHistoryUi();
       showToast("Журнал изменений очищен.", "ok", 1600);
     };
+    if ($("topSeedInput")) {
+      $("topSeedInput").addEventListener("input", (e) => {
+        app.seed = parseInt(e.target.value, 10) || 0;
+        scheduleRender(60);
+      });
+    }
     $("btnReload").onclick = () => {
+      $("moreMenu")?.classList.add("hidden");
       if (app.dirty && !confirm("Есть несохранённые изменения. Перечитать YAML с диска?")) return;
       loadInitialState(true);
     };
     $("btnSave").onclick = saveToRepo;
     $("btnRandomSeed").onclick = () => {
       app.seed = Math.floor(Math.random() * 999999) + 1;
-      if ($("seedInput")) $("seedInput").value = app.seed;
+      if ($("topSeedInput")) $("topSeedInput").value = app.seed;
       scheduleRender(40);
     };
-    $("btnExportPng").onclick = exportPng;
+    $("btnExportPng").onclick = () => {
+      $("moreMenu")?.classList.add("hidden");
+      exportPng();
+    };
+    if ($("btnMoreMenu") && $("moreMenu")) {
+      $("btnMoreMenu").onclick = (e) => {
+        e.stopPropagation();
+        $("ovMenu")?.classList.add("hidden");
+        $("moreMenu").classList.toggle("hidden");
+      };
+      $("moreMenu").onclick = (e) => e.stopPropagation();
+    }
+    if ($("chkTechIds")) {
+      try {
+        const showIds = localStorage.getItem("spwg_show_tech_ids") === "1";
+        $("chkTechIds").checked = showIds;
+        document.body.classList.toggle("show-tech-ids", showIds);
+      } catch {}
+      $("chkTechIds").onchange = () => {
+        const on = !!$("chkTechIds").checked;
+        document.body.classList.toggle("show-tech-ids", on);
+        try { localStorage.setItem("spwg_show_tech_ids", on ? "1" : "0"); } catch {}
+      };
+    }
+
+    // Always-visible vertical Tool Rail
+    document.querySelectorAll("#toolRail [data-rail-tool]").forEach((btn) => {
+      btn.onclick = () => {
+        const rt = btn.dataset.railTool;
+        if (rt === "curve:river") startCurveTool("river");
+        else if (rt === "curve:road") startCurveTool("road");
+        else if (rt === "brush") {
+          if (app.tool === "brush") setTool("inspect");
+          else activateBrush(app.brush.layer || "river", app.brush.mode || "paint");
+        } else if (rt === "ruler") {
+          if (app.tool === "ruler") setTool("inspect");
+          else { app.ruler = { ...app.ruler, points: [], locked: false }; setTool("ruler"); }
+          drawViewport();
+        } else {
+          setTool(app.tool === rt && rt !== "inspect" ? "inspect" : rt);
+        }
+      };
+    });
 
     // Command modal
     $("btnCommand").onclick = () => {
@@ -5395,40 +6464,44 @@
       };
     };
     bindCopy("btnCopyCmd", "cmdOutput");
+    bindCopy("btnCopyBakeCmd", "cmdBakeOutput");
     bindCopy("btnCopyMapCmd", "cmdMapOutput");
     bindCopy("btnCopySaveCmd", "cmdSaveOutput");
     bindCopy("btnCopyRegenCmd", "cmdRegenOutput");
 
-    // Toolbar
+    // Toolbar & unified Layers popover
     $("viewMode").onchange = () => { updateLegend(); scheduleRender(20); };
     $("forceExact").onchange = () => scheduleRender(20);
     ["ovChunks", "ovRing", "ovRivers", "ovRoads", "ovBridges"].forEach((id) => {
-      $(id).onchange = () => drawViewport();
+      if ($(id)) $(id).onchange = () => drawViewport();
     });
-    const ovIds = ["ovStatics", "ovExclManual", "ovExclAuto", "ovRoadTargets", "ovRoadLinks", "ovBridgePoints", "ovRiverAnchors", "ovCoverage", "ovAmbientMasks", "ovAmbientCircles", "ovSpawnCurves", "ovLocationLines", "ovZoneLabels"];
+    const ovIds = ["ovStatics", "ovExcl", "ovRoadTargets", "ovRoadLinks", "ovBridgePoints", "ovAmbientMasks", "ovAmbientCircles", "ovSpawnCurves", "ovLocationLines", "ovZoneLabels"];
+    const allOvIds = ["ovChunks", "ovRing", "ovRivers", "ovRoads", "ovBridges", "ovFeatures", ...ovIds];
     ovIds.forEach((id) => {
       if ($(id)) $(id).onchange = () => drawViewport();
     });
     if ($("btnOvMenu") && $("ovMenu")) {
       $("btnOvMenu").onclick = (e) => {
         e.stopPropagation();
+        $("moreMenu")?.classList.add("hidden");
         $("ovMenu").classList.toggle("hidden");
       };
       $("ovMenu").onclick = (e) => e.stopPropagation();
-      document.addEventListener("click", () => $("ovMenu").classList.add("hidden"));
+      document.addEventListener("click", () => {
+        $("ovMenu")?.classList.add("hidden");
+        $("moreMenu")?.classList.add("hidden");
+      });
     }
-    if ($("btnOvShowAll")) {
-      $("btnOvShowAll").onclick = () => {
-        ovIds.forEach((id) => { if ($(id)) $(id).checked = true; });
-        drawViewport();
-      };
-    }
-    if ($("btnOvHideAll")) {
-      $("btnOvHideAll").onclick = () => {
-        ovIds.forEach((id) => { if ($(id)) $(id).checked = false; });
-        drawViewport();
-      };
-    }
+    const applyOvSet = (enabledSet) => {
+      allOvIds.forEach((id) => { if ($(id)) $(id).checked = enabledSet.has(id); });
+      if ($("ovFeatures")?.checked) scheduleRender(20);
+      else drawViewport();
+    };
+    if ($("btnOvPresetClean")) $("btnOvPresetClean").onclick = () => applyOvSet(new Set(["ovRing"]));
+    if ($("btnOvPresetRoads")) $("btnOvPresetRoads").onclick = () => applyOvSet(new Set(["ovRing", "ovRivers", "ovRoads", "ovBridges", "ovRoadTargets", "ovRoadLinks", "ovBridgePoints", "ovStatics", "ovZoneLabels"]));
+    if ($("btnOvPresetObjects")) $("btnOvPresetObjects").onclick = () => applyOvSet(new Set(["ovChunks", "ovRing", "ovFeatures", "ovStatics", "ovAmbientMasks", "ovAmbientCircles", "ovSpawnCurves", "ovLocationLines", "ovZoneLabels"]));
+    if ($("btnOvShowAll")) $("btnOvShowAll").onclick = () => applyOvSet(new Set(allOvIds));
+    if ($("btnOvHideAll")) $("btnOvHideAll").onclick = () => applyOvSet(new Set());
     $("ovFeatures").onchange = () => {
       if ($("ovFeatures").checked) scheduleRender(20);
       else drawViewport();
@@ -5452,13 +6525,47 @@
     // Canvas mouse interactions
     const canvas = $("mapCanvas");
     canvas.addEventListener("contextmenu", (e) => {
-      if (app.tool === "brush") e.preventDefault();
+      if (app.tool === "brush" || app.tool === "ruler") e.preventDefault();
     });
     canvas.addEventListener("mousedown", (e) => {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const wp = screenToWorld(sx, sy);
+
+      // Ruler tool: segment (2 pts) or polyline (many pts); right-click locks/clears.
+      if (app.tool === "ruler" && !e.shiftKey) {
+        const r = app.ruler;
+        if (e.button === 2) {
+          if (r.mode === "polyline" && r.points.length >= 2 && !r.locked) r.locked = true;
+          else { r.points = []; r.locked = false; }
+          updateRulerBanner();
+          drawViewport();
+          return;
+        }
+        if (e.button === 0) {
+          const pt = { x: Math.round(wp.x), y: Math.round(wp.y) };
+          if (r.mode === "segment") {
+            if (r.points.length === 0 || r.locked) {
+              r.points = [pt];
+              r.locked = false;
+            } else {
+              r.points.push(pt);
+              r.locked = true;
+            }
+          } else {
+            if (r.locked) {
+              r.points = [pt];
+              r.locked = false;
+            } else {
+              r.points.push(pt);
+            }
+          }
+          updateRulerBanner();
+          drawViewport();
+          return;
+        }
+      }
 
       // In brush mode: middle/right button or Shift+Left pans; Left paints!
       if (app.tool === "brush" && e.button === 0 && !e.shiftKey) {
@@ -5596,7 +6703,23 @@
           return;
         }
 
-        // 2) Check resize handles on currently selected zone first
+        // 2) Check rotate handle (↻) and resize handles on currently selected object first
+        const rotHit = hitRotateHandle(sx, sy);
+        if (rotHit) {
+          const startAng = Math.atan2(wp.y - rotHit.cy, wp.x - rotHit.cx) * 180 / Math.PI;
+          app.editDrag = {
+            mode: "rotate",
+            kind: app.selectedItem.kind,
+            index: app.selectedItem.index,
+            cx: rotHit.cx,
+            cy: rotHit.cy,
+            startAngle: startAng,
+            origDeg: rotHit.rot || 0,
+            beforeSnap: snapshotEditorState(),
+            moved: false
+          };
+          return;
+        }
         if (app.selectedItem && (app.selectedItem.kind === "static" || app.selectedItem.kind === "exclusion" || app.selectedItem.kind === "coverage")) {
           const z = getSelectedObject();
           if (z) {
@@ -5608,7 +6731,13 @@
                 index: app.selectedItem.index,
                 handle: h.id,
                 startWorld: wp,
-                orig: { minX: Math.min(z.minX, z.maxX), minY: Math.min(z.minY, z.maxY), maxX: Math.max(z.minX, z.maxX), maxY: Math.max(z.minY, z.maxY) },
+                orig: {
+                  minX: Math.min(z.minX, z.maxX),
+                  minY: Math.min(z.minY, z.maxY),
+                  maxX: Math.max(z.minX, z.maxX),
+                  maxY: Math.max(z.minY, z.maxY),
+                  rot: z.rotationDegrees || 0
+                },
                 beforeSnap: snapshotEditorState(),
                 moved: false
               };
@@ -5702,10 +6831,10 @@
           return;
         }
 
-        // 3) Hit-test zones/points; selecting starts an immediate drag-move!
+        // 3) Hit-test zones/bridges/points; selecting starts an immediate drag-move for zones/points!
         const hit = hitMapItem(sx, sy, wp);
         app.selectedItem = hit;
-        if (hit) {
+        if (hit && hit.kind !== "autoBridge") {
           const obj = getSelectedObject();
           if (obj) {
             if (hit.kind === "static" || hit.kind === "exclusion" || hit.kind === "coverage") {
@@ -5733,12 +6862,13 @@
             }
           }
         }
+        renderSelectionPanel();
         renderPoiTab();
         drawViewport();
         return;
       }
 
-      if (app.tool === "box" || app.tool === "exclZone" || app.tool === "coverageZone") {
+      if (app.tool === "box" || app.tool === "exclZone") {
         app.dragBoxWorldStart = wp;
         app.dragBoxWorldCurr = wp;
         app.dragging = true;
@@ -5755,8 +6885,8 @@
           y: Math.round(wp.y)
         });
         app.selectedItem = { kind: "roadTarget", index: idx };
-        setDirty(true);
-        renderPoiTab();
+        setDirty(true, "Добавление точки дороги");
+        renderSelectionPanel();
         renderRiversTab();
         scheduleRender(30);
         return;
@@ -5764,14 +6894,16 @@
 
       if (app.tool === "bridgePoint") {
         const list = app.config.bridgePoints || (app.config.bridgePoints = []);
+        const idx = list.length;
         list.push({
-          name: (app.bridgeDraft.name || "").trim() || `Мост #${list.length + 1}`,
+          name: (app.bridgeDraft.name || "").trim() || `Мост #${idx + 1}`,
           x: Math.round(wp.x),
           y: Math.round(wp.y),
           kind: app.bridgeDraft.kind || "Auto"
         });
-        setDirty(true);
-        renderPoiTab();
+        app.selectedItem = { kind: "bridgePoint", index: idx };
+        setDirty(true, "Добавление маркера моста");
+        renderSelectionPanel();
         renderRiversTab();
         scheduleRender(30);
         return;
@@ -5876,7 +7008,20 @@
         const dy = wp.y - ed.startWorld.y;
         const obj = getSelectedObject();
         if (obj) {
-          if (ed.mode === "movePoint") {
+          if (ed.mode === "rotate") {
+            const curAng = Math.atan2(wp.y - ed.cy, wp.x - ed.cx) * 180 / Math.PI;
+            let nextDeg = normalizeDeg(ed.origDeg + (curAng - ed.startAngle));
+            if (e.shiftKey) nextDeg = normalizeDeg(Math.round(nextDeg / 15) * 15);
+            else nextDeg = Math.round(nextDeg);
+            if (ed.kind === "autoBridge") {
+              const ov = ensureBridgeOverride(obj);
+              ov.rotationDegrees = nextDeg;
+              obj.rotationDeg = nextDeg;
+            } else {
+              obj.rotationDegrees = nextDeg;
+            }
+            ed.moved = true;
+          } else if (ed.mode === "movePoint") {
             obj.x = Math.round(ed.orig.x + dx);
             obj.y = Math.round(ed.orig.y + dy);
             ed.moved = true;
@@ -5887,11 +7032,15 @@
             obj.maxY = Math.round(ed.orig.maxY + dy);
             ed.moved = true;
           } else if (ed.mode === "resizeZone") {
+            const rot = ed.orig.rot || 0;
+            const dLocal = rotatePt(dx, dy, 0, 0, -rot);
+            const origCx = (ed.orig.minX + ed.orig.maxX) * 0.5;
+            const origCy = (ed.orig.minY + ed.orig.maxY) * 0.5;
             let { minX, minY, maxX, maxY } = ed.orig;
-            if (ed.handle.includes("w")) minX = Math.round(minX + dx);
-            if (ed.handle.includes("e")) maxX = Math.round(maxX + dx);
-            if (ed.handle.includes("s")) minY = Math.round(minY + dy);
-            if (ed.handle.includes("n")) maxY = Math.round(maxY + dy);
+            if (ed.handle.includes("w")) minX += dLocal.x;
+            if (ed.handle.includes("e")) maxX += dLocal.x;
+            if (ed.handle.includes("s")) minY += dLocal.y;
+            if (ed.handle.includes("n")) maxY += dLocal.y;
             if (maxX - minX < 4) {
               if (ed.handle.includes("w")) minX = maxX - 4;
               else maxX = minX + 4;
@@ -5900,8 +7049,21 @@
               if (ed.handle.includes("s")) minY = maxY - 4;
               else maxY = minY + 4;
             }
-            obj.minX = minX; obj.maxX = maxX;
-            obj.minY = minY; obj.maxY = maxY;
+            if (Math.abs(rot) > 0.05) {
+              const newW = maxX - minX;
+              const newH = maxY - minY;
+              const shiftL = { x: (minX + maxX) * 0.5 - origCx, y: (minY + maxY) * 0.5 - origCy };
+              const shiftW = rotatePt(shiftL.x, shiftL.y, 0, 0, rot);
+              const newCx = origCx + shiftW.x;
+              const newCy = origCy + shiftW.y;
+              obj.minX = Math.round(newCx - newW * 0.5);
+              obj.maxX = Math.round(newCx + newW * 0.5);
+              obj.minY = Math.round(newCy - newH * 0.5);
+              obj.maxY = Math.round(newCy + newH * 0.5);
+            } else {
+              obj.minX = Math.round(minX); obj.maxX = Math.round(maxX);
+              obj.minY = Math.round(minY); obj.maxY = Math.round(maxY);
+            }
             ed.moved = true;
           }
           drawViewport();
@@ -5926,7 +7088,8 @@
             drawViewport();
           } else {
             let cur = "";
-            if (app.selectedItem && (app.selectedItem.kind === "static" || app.selectedItem.kind === "exclusion" || app.selectedItem.kind === "coverage")) {
+            if (hitRotateHandle(sx, sy)) cur = "grab";
+            if (!cur && app.selectedItem && (app.selectedItem.kind === "static" || app.selectedItem.kind === "exclusion" || app.selectedItem.kind === "coverage")) {
               const z = getSelectedObject();
               if (z) {
                 const h = hitZoneHandle(sx, sy, z);
@@ -5952,7 +7115,7 @@
           return;
         }
         if (app.curveHoverInsert) app.curveHoverInsert = null;
-        if (app.tool === "brush" || (app.tool === "curve" && app.curve.p0 && !app.curve.p3)) drawViewport();
+        if (app.tool === "brush" || app.tool === "ruler" || (app.tool === "curve" && app.curve.p0 && !app.curve.p3)) drawViewport();
         return;
       }
 
@@ -5989,11 +7152,12 @@
         app.editDrag = null;
         if (ed.moved) {
           if (ed.kind !== "riverAnchor") {
-            const lbl = ed.mode === "resizeZone" ? "Растягивание зоны" : ed.mode === "moveZone" ? "Перемещение зоны" : "Перемещение точки";
+            const lbl = ed.mode === "rotate" ? "Поворот объекта" : ed.mode === "resizeZone" ? "Растягивание зоны" : ed.mode === "moveZone" ? "Перемещение зоны" : "Перемещение точки";
             app.dirty = true;
             $("dirtyBadge").classList.toggle("hidden", false);
             recordStateChange(lbl, null, ed.beforeSnap);
           }
+          renderSelectionPanel();
           renderPoiTab();
           scheduleRender(25);
         }
@@ -6045,6 +7209,7 @@
               minY: Math.round(Math.min(a.y, b.y)),
               maxX: Math.round(Math.max(a.x, b.x)),
               maxY: Math.round(Math.max(a.y, b.y)),
+              rotationDegrees: 0,
               avoidWater: !!cd.avoidWater
             });
             app.selectedItem = { kind: "coverage", index: idx };
@@ -6059,17 +7224,19 @@
             const idx = list.length;
             const label = (app.zoneDraft.name || "").trim() || (isExcl ? `Отступ #${idx + 1}` : `Зона #${idx + 1}`);
             list.push({
-              id: isExcl ? undefined : makeNodeId("zone"),
+              id: makeNodeId(isExcl ? "excl" : "zone"),
               name: label,
               shape: app.zoneDraft.shape || "Rect",
               minX: Math.round(Math.min(a.x, b.x)),
               minY: Math.round(Math.min(a.y, b.y)),
               maxX: Math.round(Math.max(a.x, b.x)),
               maxY: Math.round(Math.max(a.y, b.y)),
+              rotationDegrees: 0,
               registerHub: isExcl ? false : !!app.zoneDraft.registerHub
             });
             app.selectedItem = { kind: isExcl ? "exclusion" : "static", index: idx };
             setDirty(true, isExcl ? "Добавление отступа реки" : "Добавление статик-зоны");
+            renderSelectionPanel();
             renderPoiTab();
             scheduleRender(30);
           }
@@ -6129,6 +7296,21 @@
       if (((e.ctrlKey && e.key.toLowerCase() === "y") || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "z")) && !inTextInput) {
         e.preventDefault();
         redoHistory();
+        return;
+      }
+      if (e.key === "Enter" && app.tool === "ruler" && app.ruler.mode === "polyline" && app.ruler.points.length >= 2) {
+        e.preventDefault();
+        app.ruler.locked = true;
+        updateRulerBanner();
+        drawViewport();
+        return;
+      }
+      if ((e.key === "Backspace" || e.key === "Delete") && app.tool === "ruler" && app.ruler.points.length > 0 && !inTextInput) {
+        e.preventDefault();
+        app.ruler.points.pop();
+        app.ruler.locked = false;
+        updateRulerBanner();
+        drawViewport();
         return;
       }
       if (e.key === "Enter" && app.tool === "curve" && app.curve.p3) {

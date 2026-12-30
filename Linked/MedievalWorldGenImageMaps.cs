@@ -51,6 +51,13 @@ public sealed class MedievalWorldGenImageMaps
         new(MedievalWorldGenBiome.Badlands, 176, 114, 72, "#b07248", "Пустоши")
     ];
 
+    /// <summary>
+    /// Optional runtime-registered custom biome slots (byte IDs 16..254) used by SPWorldGen
+    /// so mappers can add/remove extra biome slots beyond the 15 base enum values.
+    /// Empty by default on the SS14 server.
+    /// </summary>
+    public static MedievalBiomePaletteEntry[] CustomBiomePalette = Array.Empty<MedievalBiomePaletteEntry>();
+
     public byte[]? ContinentMask { get; init; }
     public int MaskWidth { get; init; }
     public int MaskHeight { get; init; }
@@ -118,6 +125,21 @@ public sealed class MedievalWorldGenImageMaps
             }
         }
 
+        var custom = CustomBiomePalette;
+        for (var i = 0; i < custom.Length; i++)
+        {
+            var e = custom[i];
+            var dr = r - e.R;
+            var dg = g - e.G;
+            var db = b - e.B;
+            var d = dr * dr + dg * dg + db * db;
+            if (d < bestDist)
+            {
+                bestDist = d;
+                bestBiome = (byte) e.Biome;
+            }
+        }
+
         return bestBiome;
     }
 
@@ -130,6 +152,13 @@ public sealed class MedievalWorldGenImageMaps
         {
             if ((byte) BiomePalette[i].Biome == biomeByte)
                 return (BiomePalette[i].R, BiomePalette[i].G, BiomePalette[i].B, 255);
+        }
+
+        var custom = CustomBiomePalette;
+        for (var i = 0; i < custom.Length; i++)
+        {
+            if ((byte) custom[i].Biome == biomeByte)
+                return (custom[i].R, custom[i].G, custom[i].B, 255);
         }
 
         return (0, 0, 0, 0);

@@ -301,7 +301,11 @@ internal static class Program
                     body.PoiPresets ?? new List<PoiPresetDto>(),
                     body.SaveConfig,
                     body.SaveBiomes,
-                    body.SavePois);
+                    body.SavePois,
+                    body.TileColors,
+                    body.CustomBiomeSlots,
+                    body.BridgeOverrides,
+                    body.ZoneRotations);
 
                 if (savedMaps.Count > 0)
                 {
@@ -444,6 +448,10 @@ internal static class Program
         public bool SaveConfig { get; set; } = true;
         public bool SaveBiomes { get; set; } = true;
         public bool SavePois { get; set; } = true;
+        public Dictionary<string, string>? TileColors { get; set; }
+        public List<CustomBiomeSlotDto>? CustomBiomeSlots { get; set; }
+        public List<BridgeOverrideDto>? BridgeOverrides { get; set; }
+        public Dictionary<string, float>? ZoneRotations { get; set; }
     }
 
     private sealed class CommandRequestDto

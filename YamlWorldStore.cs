@@ -38,6 +38,8 @@ public sealed class BiomeTileVariantDto
 public sealed class BiomeDto
 {
     public string Id { get; set; } = string.Empty;
+    public string? DisplayName { get; set; }
+    public string? ColorHex { get; set; }
     public string Tile { get; set; } = "FloorPlanetGrass";
     public string? VariantTile { get; set; }
     public float VariantChance { get; set; } = 0.35f;
@@ -325,6 +327,27 @@ public sealed class WorldGenConfigDto
     public List<SpawnCurveDto> SpawnCurves { get; set; } = new();
 }
 
+public sealed class BridgeOverrideDto
+{
+    public string Id { get; set; } = string.Empty;
+    public float X { get; set; }
+    public float Y { get; set; }
+    public bool Disabled { get; set; }
+    public string Kind { get; set; } = "Auto";        // "Auto" | "Wood" | "Stone"
+    public string Orientation { get; set; } = "Auto"; // "Auto" | "Horizontal" | "Vertical"
+    public int WidthTiles { get; set; }               // 0 = auto (Config.BridgeWidth)
+    public float? ArchOffsetTiles { get; set; }       // null = auto
+    public float RotationDegrees { get; set; }
+}
+
+public sealed class CustomBiomeSlotDto
+{
+    public string Id { get; set; } = string.Empty;
+    public byte ByteId { get; set; } = 16;
+    public string Label { get; set; } = string.Empty;
+    public string Hex { get; set; } = "#5be39d";
+}
+
 public sealed class BiomePaletteItemDto
 {
     public string Biome { get; set; } = string.Empty;
@@ -343,6 +366,11 @@ public sealed class WorldStateDto
     public WorldGenConfigDto Config { get; set; } = new();
     public List<BiomeDto> Biomes { get; set; } = new();
     public List<PoiPresetDto> PoiPresets { get; set; } = new();
+    public Dictionary<string, string> TileColors { get; set; } = new();
+    public Dictionary<string, string> DefaultTileColors { get; set; } = new();
+    public List<CustomBiomeSlotDto> CustomBiomeSlots { get; set; } = new();
+    public List<BridgeOverrideDto> BridgeOverrides { get; set; } = new();
+    public Dictionary<string, float> ZoneRotations { get; set; } = new();
     public List<string> EnumBiomes { get; set; } = Enum.GetNames<MedievalWorldGenBiome>().ToList();
     public List<string> TemperatureBands { get; set; } = Enum.GetNames<MedievalTemperatureBand>().ToList();
     public List<string> RiverAnchorRoles { get; set; } = Enum.GetNames<MedievalRiverAnchorRole>().ToList();
@@ -368,6 +396,7 @@ public sealed class YamlWorldStore
     public string ConfigsPath { get; }
     public string BiomesPath { get; }
     public string PoiPresetsPath { get; }
+    public string EditorMetaPath { get; }
     public string BackupsDir { get; }
 
     private static readonly PropertyInfo ConfigIdProp =
@@ -382,11 +411,178 @@ public sealed class YamlWorldStore
         ConfigsPath = Path.Combine(WorldGenDir, "world_gen_configs.yml");
         BiomesPath = Path.Combine(WorldGenDir, "biomes.yml");
         PoiPresetsPath = Path.Combine(WorldGenDir, "poi_presets.yml");
+        EditorMetaPath = Path.Combine(WorldGenDir, "editor_meta.json");
         BackupsDir = Path.GetFullPath(backupsDir);
+    }
+
+    private sealed class EditorMetaDto
+    {
+        public Dictionary<string, BiomeMetaDto> Biomes { get; set; } = new();
+        public Dictionary<string, string> TileColors { get; set; } = new();
+        public List<CustomBiomeSlotDto> CustomBiomeSlots { get; set; } = new();
+        public List<BridgeOverrideDto> BridgeOverrides { get; set; } = new();
+        public Dictionary<string, float> ZoneRotations { get; set; } = new();
+    }
+
+    private sealed class BiomeMetaDto
+    {
+        public string? DisplayName { get; set; }
+        public string? ColorHex { get; set; }
+    }
+
+    private EditorMetaDto LoadEditorMeta()
+    {
+        try
+        {
+            if (File.Exists(EditorMetaPath))
+            {
+                var json = File.ReadAllText(EditorMetaPath);
+                var parsed = System.Text.Json.JsonSerializer.Deserialize<EditorMetaDto>(json, new System.Text.Json.JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                });
+                if (parsed != null)
+                {
+                    parsed.Biomes ??= new();
+                    parsed.TileColors ??= new();
+                    parsed.CustomBiomeSlots ??= new();
+                    parsed.BridgeOverrides ??= new();
+                    parsed.ZoneRotations ??= new();
+                    return parsed;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[WARN] Не удалось прочитать {EditorMetaPath}: {ex.Message}");
+        }
+        return new EditorMetaDto();
+    }
+
+    private static bool TryParseHexBytes(string? hex, out byte r, out byte g, out byte b)
+    {
+        r = 91; g = 227; b = 157;
+        if (string.IsNullOrWhiteSpace(hex))
+            return false;
+        var h = hex.Trim().TrimStart('#');
+        if (h.Length == 3)
+            h = $"{h[0]}{h[0]}{h[1]}{h[1]}{h[2]}{h[2]}";
+        if (h.Length != 6)
+            return false;
+        return byte.TryParse(h.AsSpan(0, 2), NumberStyles.HexNumber, null, out r) &&
+               byte.TryParse(h.AsSpan(2, 2), NumberStyles.HexNumber, null, out g) &&
+               byte.TryParse(h.AsSpan(4, 2), NumberStyles.HexNumber, null, out b);
+    }
+
+    public static void SyncCustomBiomePalette(List<CustomBiomeSlotDto>? slots)
+    {
+        if (slots == null || slots.Count == 0)
+        {
+            MedievalWorldGenImageMaps.CustomBiomePalette = Array.Empty<MedievalBiomePaletteEntry>();
+            return;
+        }
+
+        var list = new List<MedievalBiomePaletteEntry>(slots.Count);
+        foreach (var s in slots)
+        {
+            if (string.IsNullOrWhiteSpace(s.Id) || s.ByteId < 16 || s.ByteId >= byte.MaxValue)
+                continue;
+            TryParseHexBytes(s.Hex, out var r, out var g, out var b);
+            list.Add(new MedievalBiomePaletteEntry(
+                (MedievalWorldGenBiome) s.ByteId,
+                r, g, b,
+                string.IsNullOrWhiteSpace(s.Hex) ? "#5be39d" : s.Hex.Trim(),
+                string.IsNullOrWhiteSpace(s.Label) ? s.Id.Trim() : s.Label.Trim()));
+        }
+
+        MedievalWorldGenImageMaps.CustomBiomePalette = list.ToArray();
+    }
+
+    public static bool TryResolveBiomeEnum(string name, List<CustomBiomeSlotDto>? customSlots, out MedievalWorldGenBiome result)
+    {
+        if (Enum.TryParse<MedievalWorldGenBiome>(name, ignoreCase: true, out result))
+            return true;
+        if (customSlots != null)
+        {
+            for (var i = 0; i < customSlots.Count; i++)
+            {
+                var s = customSlots[i];
+                if (string.Equals(s.Id, name, StringComparison.OrdinalIgnoreCase) && s.ByteId >= 16 && s.ByteId < byte.MaxValue)
+                {
+                    result = (MedievalWorldGenBiome) s.ByteId;
+                    return true;
+                }
+            }
+        }
+        result = default;
+        return false;
+    }
+
+    private void SaveEditorMeta(
+        List<BiomeDto> biomes,
+        Dictionary<string, string> tileColors,
+        List<CustomBiomeSlotDto> customSlots,
+        List<BridgeOverrideDto>? bridgeOverrides = null,
+        Dictionary<string, float>? zoneRotations = null)
+    {
+        var meta = new EditorMetaDto();
+        foreach (var b in biomes)
+        {
+            var dn = string.IsNullOrWhiteSpace(b.DisplayName) ? null : b.DisplayName.Trim();
+            var ch = string.IsNullOrWhiteSpace(b.ColorHex) ? null : b.ColorHex.Trim();
+            if (dn != null || ch != null)
+                meta.Biomes[b.Id] = new BiomeMetaDto { DisplayName = dn, ColorHex = ch };
+        }
+        foreach (var (tileId, hex) in tileColors)
+        {
+            if (!string.IsNullOrWhiteSpace(tileId) && !string.IsNullOrWhiteSpace(hex))
+                meta.TileColors[tileId.Trim()] = hex.Trim();
+        }
+        foreach (var s in customSlots)
+        {
+            if (!string.IsNullOrWhiteSpace(s.Id) && s.ByteId >= 16 && s.ByteId < byte.MaxValue)
+                meta.CustomBiomeSlots.Add(s);
+        }
+        if (bridgeOverrides != null)
+        {
+            foreach (var bo in bridgeOverrides)
+            {
+                if (bo != null && !string.IsNullOrWhiteSpace(bo.Id))
+                    meta.BridgeOverrides.Add(bo);
+            }
+        }
+        if (zoneRotations != null)
+        {
+            foreach (var (k, v) in zoneRotations)
+            {
+                if (!string.IsNullOrWhiteSpace(k) && MathF.Abs(v) > 0.05f)
+                    meta.ZoneRotations[k.Trim()] = MathF.Round(v, 2);
+            }
+        }
+        var json = System.Text.Json.JsonSerializer.Serialize(meta, new System.Text.Json.JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
+        });
+        WriteAtomic(EditorMetaPath, json);
     }
 
     public WorldStateDto Load()
     {
+        var biomes = LoadBiomes();
+        var meta = LoadEditorMeta();
+        SyncCustomBiomePalette(meta.CustomBiomeSlots);
+        foreach (var b in biomes)
+        {
+            if (meta.Biomes.TryGetValue(b.Id, out var bm))
+            {
+                if (!string.IsNullOrWhiteSpace(bm.DisplayName))
+                    b.DisplayName = bm.DisplayName;
+                if (!string.IsNullOrWhiteSpace(bm.ColorHex))
+                    b.ColorHex = bm.ColorHex;
+            }
+        }
+
         var state = new WorldStateDto
         {
             RepoPath = RepoPath,
@@ -395,8 +591,13 @@ public sealed class YamlWorldStore
             PoiPresetsPath = PoiPresetsPath,
             BackupsDir = BackupsDir,
             Config = LoadConfig(),
-            Biomes = LoadBiomes(),
+            Biomes = biomes,
             PoiPresets = LoadPoiPresets(),
+            TileColors = new Dictionary<string, string>(meta.TileColors, StringComparer.Ordinal),
+            DefaultTileColors = new Dictionary<string, string>(WorldRenderService.DefaultTileColors, StringComparer.Ordinal),
+            CustomBiomeSlots = meta.CustomBiomeSlots,
+            BridgeOverrides = meta.BridgeOverrides,
+            ZoneRotations = new Dictionary<string, float>(meta.ZoneRotations, StringComparer.Ordinal),
             LoadedAtUtc = DateTimeOffset.UtcNow
         };
         return state;
@@ -408,7 +609,11 @@ public sealed class YamlWorldStore
         List<PoiPresetDto> poiPresets,
         bool saveConfig = true,
         bool saveBiomes = true,
-        bool savePois = true)
+        bool savePois = true,
+        Dictionary<string, string>? tileColors = null,
+        List<CustomBiomeSlotDto>? customSlots = null,
+        List<BridgeOverrideDto>? bridgeOverrides = null,
+        Dictionary<string, float>? zoneRotations = null)
     {
         if (string.IsNullOrWhiteSpace(config.Id))
             throw new InvalidOperationException("ID конфига генератора не может быть пустым.");
@@ -458,6 +663,18 @@ public sealed class YamlWorldStore
             BackupIfExists(BiomesPath);
             WriteAtomic(BiomesPath, SerializeBiomesYaml(biomes));
             saved.Add("biomes.yml");
+
+            // Visual editor metadata (displayName, biome colorHex, tileColors) lives in a sidecar JSON
+            // so SS14 YAML prototype validation is never broken by extra fields.
+            BackupIfExists(EditorMetaPath);
+            SyncCustomBiomePalette(customSlots);
+            SaveEditorMeta(
+                biomes,
+                tileColors ?? new Dictionary<string, string>(),
+                customSlots ?? new List<CustomBiomeSlotDto>(),
+                bridgeOverrides,
+                zoneRotations);
+            saved.Add("editor_meta.json");
         }
 
         if (savePois)
@@ -499,7 +716,7 @@ public sealed class YamlWorldStore
 
     #region Conversion to real SS14 Prototypes
 
-    public static MedievalWorldGenConfigPrototype ToConfigPrototype(WorldGenConfigDto d)
+    public static MedievalWorldGenConfigPrototype ToConfigPrototype(WorldGenConfigDto d, List<CustomBiomeSlotDto>? customSlots = null)
     {
         var cfg = new MedievalWorldGenConfigPrototype
         {
@@ -621,7 +838,7 @@ public sealed class YamlWorldStore
 
         foreach (var (k, v) in d.Biomes)
         {
-            if (Enum.TryParse<MedievalWorldGenBiome>(k, ignoreCase: true, out var biomeEnum) && !string.IsNullOrWhiteSpace(v))
+            if (TryResolveBiomeEnum(k, customSlots, out var biomeEnum) && !string.IsNullOrWhiteSpace(v))
                 cfg.Biomes[biomeEnum] = new ProtoId<MedievalWorldGenBiomePrototype>(v.Trim());
         }
 
@@ -820,7 +1037,8 @@ public sealed class YamlWorldStore
 
     public static Dictionary<MedievalWorldGenBiome, MedievalWorldGenBiomePrototype> ToBiomePrototypeMap(
         WorldGenConfigDto config,
-        List<BiomeDto> biomes)
+        List<BiomeDto> biomes,
+        List<CustomBiomeSlotDto>? customSlots = null)
     {
         var byId = new Dictionary<string, MedievalWorldGenBiomePrototype>(StringComparer.Ordinal);
         foreach (var b in biomes)
@@ -879,7 +1097,7 @@ public sealed class YamlWorldStore
         var map = new Dictionary<MedievalWorldGenBiome, MedievalWorldGenBiomePrototype>();
         foreach (var (k, protoId) in config.Biomes)
         {
-            if (Enum.TryParse<MedievalWorldGenBiome>(k, ignoreCase: true, out var biomeEnum) &&
+            if (TryResolveBiomeEnum(k, customSlots, out var biomeEnum) &&
                 byId.TryGetValue(protoId.Trim(), out var proto))
             {
                 map[biomeEnum] = proto;
