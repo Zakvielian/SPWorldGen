@@ -10,34 +10,38 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Offline cached YamlDotNet from local NuGet cache (zero network access needed). -->
-    <Reference Include="YamlDotNet">
-      <HintPath>C:\Users\Daniil\.nuget\packages\yamldotnet\16.3.0\lib\net8.0\YamlDotNet.dll</HintPath>
-    </Reference>
-    <Reference Include="SixLabors.ImageSharp">
-      <HintPath>C:\Users\Daniil\.nuget\packages\sixlabors.imagesharp\3.1.12\lib\net6.0\SixLabors.ImageSharp.dll</HintPath>
-    </Reference>
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Direct read-only links to the real SS14 MedievalWorldGen C# sources (100% identical to server). -->
-    <Compile Include="..\SW-public-zak\RobustToolbox\Robust.Shared\Noise\FastNoiseLite.cs"
-             Link="Linked\FastNoiseLite.cs" />
-    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenBiome.cs"
-             Link="Linked\MedievalWorldGenBiome.cs" />
-    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenBiomePrototype.cs"
-             Link="Linked\MedievalWorldGenBiomePrototype.cs" />
-    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenConfigPrototype.cs"
-             Link="Linked\MedievalWorldGenConfigPrototype.cs" />
-    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalPoiPresetPrototype.cs"
-             Link="Linked\MedievalPoiPresetPrototype.cs" />
-    <Compile Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenImageMaps.cs"
-             Link="Linked\MedievalWorldGenImageMaps.cs" />
-    <Compile Include="..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenData.cs"
-             Link="Linked\MedievalWorldGenData.cs" />
-    <Compile Include="..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs"
-             Link="Linked\MedievalWorldGenerator.cs" />
+    <!-- Self-contained snapshots of MedievalWorldGen sources live in Linked\ (auto-compiled by SDK).
+         When ..\SW-public-zak is checked out on the WorldGen branch, sync them automatically before build. -->
+    <WorldGenSyncSource Include="..\SW-public-zak\RobustToolbox\Robust.Shared\Noise\FastNoiseLite.cs"
+                        Condition="Exists('..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs')" />
+    <WorldGenSyncSource Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenBiome.cs"
+                        Condition="Exists('..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs')" />
+    <WorldGenSyncSource Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenBiomePrototype.cs"
+                        Condition="Exists('..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs')" />
+    <WorldGenSyncSource Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenConfigPrototype.cs"
+                        Condition="Exists('..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs')" />
+    <WorldGenSyncSource Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalPoiPresetPrototype.cs"
+                        Condition="Exists('..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs')" />
+    <WorldGenSyncSource Include="..\SW-public-zak\Content.Shared\Imperial\Medieval\WorldGen\MedievalWorldGenImageMaps.cs"
+                        Condition="Exists('..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs')" />
+    <WorldGenSyncSource Include="..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenData.cs"
+                        Condition="Exists('..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs')" />
+    <WorldGenSyncSource Include="..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs"
+                        Condition="Exists('..\SW-public-zak\Content.Server\Imperial\Medieval\WorldGen\MedievalWorldGenerator.cs')" />
   </ItemGroup>
+
+  <Target Name="SyncWorldGenSources"
+          BeforeTargets="BeforeBuild"
+          Condition="'@(WorldGenSyncSource)' != ''">
+    <Copy SourceFiles="@(WorldGenSyncSource)"
+          DestinationFolder="Linked"
+          SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <None Include="wwwroot\**\*">

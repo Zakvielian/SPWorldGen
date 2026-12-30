@@ -7,7 +7,6 @@ d:\Project\SPWorldGen\bin\Release\net10.0\SPWorldGen.runtimeconfig.json
 d:\Project\SPWorldGen\bin\Release\net10.0\SPWorldGen.dll
 d:\Project\SPWorldGen\bin\Release\net10.0\SPWorldGen.pdb
 d:\Project\SPWorldGen\bin\Release\net10.0\YamlDotNet.dll
-d:\Project\SPWorldGen\bin\Release\net10.0\YamlDotNet.xml
 d:\Project\SPWorldGen\obj\Release\net10.0\SPWorldGen.csproj.AssemblyReference.cache
 d:\Project\SPWorldGen\obj\Release\net10.0\SPWorldGen.GeneratedMSBuildEditorConfig.editorconfig
 d:\Project\SPWorldGen\obj\Release\net10.0\SPWorldGen.AssemblyInfoInputs.cache
@@ -20,7 +19,6 @@ d:\Project\SPWorldGen\obj\Release\net10.0\SPWorldGen.pdb
 d:\Project\SPWorldGen\obj\Release\net10.0\SPWorldGen.genruntimeconfig.cache
 d:\Project\SPWorldGen\obj\Release\net10.0\ref\SPWorldGen.dll
 d:\Project\SPWorldGen\bin\Release\net10.0\SixLabors.ImageSharp.dll
-d:\Project\SPWorldGen\bin\Release\net10.0\SixLabors.ImageSharp.xml
 C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_verify\wwwroot\app.js
 C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_verify\wwwroot\index.html
 C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_verify\wwwroot\style.css
@@ -93,3 +91,12 @@ C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\s
 C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_verify10\SPWorldGen.runtimeconfig.json
 C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_verify10\SPWorldGen.dll
 C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_verify10\SPWorldGen.pdb
+C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_standalone\wwwroot\app.js
+C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_standalone\wwwroot\index.html
+C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_standalone\wwwroot\style.css
+C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_standalone\SPWorldGen.exe
+C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_standalone\SPWorldGen.deps.json
+C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_standalone\SPWorldGen.runtimeconfig.json
+C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_standalone\SPWorldGen.dll
+C:\Users\Daniil\.gemini\antigravity\brain\eae798d3-5f75-41f7-9d55-8bce25908239\scratch\spwg_standalone\SPWorldGen.pdb
+d:\Project\SPWorldGen\obj\Release\net10.0\SPWorldGen.sourcelink.json

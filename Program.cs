@@ -18,12 +18,12 @@ internal static class Program
         Console.OutputEncoding = Encoding.UTF8;
 
         var port = 5140;
-        var repoPath = @"d:\Project\SW-public-zak";
+        var projectDir = FindProjectRoot();
+        var repoPath = ResolveDefaultRepoPath(projectDir);
         var backupsPath = Path.Combine(AppContext.BaseDirectory, "backups");
         var openBrowser = false;
 
-        // If launched from bin/Release/net10.0, keep backups right inside d:\Project\SPWorldGen\backups.
-        var projectDir = FindProjectRoot();
+        // If launched from bin/Release/net10.0, keep backups right inside the SPWorldGen project folder.
         if (projectDir != null)
             backupsPath = Path.Combine(projectDir, "backups");
 
@@ -507,6 +507,28 @@ internal static class Program
         resp.ContentLength64 = bytes.Length;
         await resp.OutputStream.WriteAsync(bytes);
         resp.Close();
+    }
+
+    private static string ResolveDefaultRepoPath(string? projectDir)
+    {
+        static bool HasWorldGenConfigs(string root) =>
+            File.Exists(Path.Combine(root, "Resources", "Prototypes", "Imperial", "Medieval", "WorldGen", "world_gen_configs.yml"));
+
+        var baseRoot = projectDir ?? AppContext.BaseDirectory;
+        var siblingRepo = Path.GetFullPath(Path.Combine(baseRoot, "..", "SW-public-zak"));
+        if (HasWorldGenConfigs(siblingRepo))
+            return siblingRepo;
+
+        var bundledData = Path.Combine(baseRoot, "Data");
+        if (HasWorldGenConfigs(bundledData))
+            return bundledData;
+
+        var appData = Path.Combine(AppContext.BaseDirectory, "Data");
+        if (HasWorldGenConfigs(appData))
+            return appData;
+
+        Console.WriteLine($"[WARN] Не найдены YAML-конфиги WorldGen ни в '{siblingRepo}', ни в '{bundledData}'. Укажите путь вручную через --repo <путь>.");
+        return Directory.Exists(bundledData) ? bundledData : siblingRepo;
     }
 
     private static string? FindProjectRoot()
